@@ -1,0 +1,345 @@
+"""SQLite 存储层。
+
+为什么用 SQLite：单文件、零服务进程、事务安全、可高效去重与增量更新，
+比原来"多个 JSON + JSONL 文件"更可靠（避免索引串位、并发写坏文件）。
+所有写操作带事务；读操作返回模型对象或轻量字典。
+"""
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import sqlite3
+import threading
+import time
+from pathlib import Path
+from typing import Any, Dict, Iterable, Iterator, List, Optional, Tuple
+
+from .models import LocalFile, Movie, WatchedRecord
+
+SCHEMA = """
+PRAGMA journal_mode=WAL;
+PRAGMA synchronous=NORMAL;
+
+CREATE TABLE IF NOT EXISTS movies (
+    subject_id TEXT PRIMARY KEY,
+    title TEXT NOT NULL DEFAULT '',
+    original_title TEXT NOT NULL DEFAULT '',
+    year INTEGER,
+    rating REAL,
+    rating_count INTEGER,
+    genres TEXT NOT NULL DEFAULT '[]',
+    countries TEXT NOT NULL DEFAULT '[]',
+    languages TEXT NOT NULL DEFAULT '[]',
+    directors TEXT NOT NULL DEFAULT '[]',
+    actors TEXT NOT NULL DEFAULT '[]',
+    cover_url TEXT NOT NULL DEFAULT '',
+    url TEXT NOT NULL DEFAULT '',
+    duration TEXT NOT NULL DEFAULT '',
+    summary TEXT NOT NULL DEFAULT '',
+    source TEXT NOT NULL DEFAULT 'douban',
+    updated_at TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_movies_rating ON movies(rating);
+CREATE INDEX IF NOT EXISTS idx_movies_year ON movies(year);
+
+CREATE TABLE IF NOT EXISTS local_files (
+    path TEXT PRIMARY KEY,          -- 相对库根的路径，唯一
+    subject_id TEXT NOT NULL DEFAULT '',
+    folder TEXT NOT NULL DEFAULT '',
+    parsed_cn TEXT NOT NULL DEFAULT '',
+    parsed_en TEXT NOT NULL DEFAULT '',
+    parsed_year INTEGER,
+    display_cn TEXT NOT NULL DEFAULT '',
+    size INTEGER NOT NULL DEFAULT 0,
+    mtime REAL NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_local_sid ON local_files(subject_id);
+
+CREATE TABLE IF NOT EXISTS watched (
+    subject_id TEXT PRIMARY KEY,
+    title TEXT NOT NULL DEFAULT '',
+    my_rating INTEGER,
+    my_date TEXT NOT NULL DEFAULT '',
+    comment TEXT NOT NULL DEFAULT '',
+    tags TEXT NOT NULL DEFAULT '[]',
+    updated_at TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS state (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+"""
+
+
+def now_str() -> str:
+    return time.strftime("%Y-%m-%d %H:%M:%S")
+
+
+class Store:
+    """线程安全的 SQLite 存储（Web 服务多线程 + 调度线程共用）。"""
+
+    def __init__(self, db_path: str | os.PathLike):
+        self.db_path = str(Path(db_path).expanduser())
+        Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
+        self._local = threading.local()
+        self._write_lock = threading.RLock()
+        with self._connect() as conn:
+            conn.executescript(SCHEMA)
+
+    def _connect(self) -> sqlite3.Connection:
+        conn = getattr(self._local, "conn", None)
+        if conn is None:
+            conn = sqlite3.connect(self.db_path, timeout=30, check_same_thread=False)
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA busy_timeout=30000")
+            self._local.conn = conn
+        return conn
+
+    @contextlib.contextmanager
+    def transaction(self) -> Iterator[sqlite3.Connection]:
+        """写事务上下文：持锁 + commit/rollback。"""
+        conn = self._connect()
+        with self._write_lock:
+            try:
+                conn.execute("BEGIN")
+                yield conn
+            except Exception:
+                conn.rollback()
+                raise
+            else:
+                conn.commit()
+
+    # ------------------------------ 状态 ----------------------------------
+    def get_state(self, key: str, default: Any = None) -> Any:
+        row = self._connect().execute("SELECT value FROM state WHERE key=?", (key,)).fetchone()
+        return row["value"] if row else default
+
+    def set_state(self, key: str, value: Any) -> None:
+        with self.transaction() as conn:
+            conn.execute(
+                "INSERT INTO state(key,value) VALUES(?,?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (key, str(value)),
+            )
+
+    def set_states(self, pairs: Dict[str, Any]) -> None:
+        with self.transaction() as conn:
+            for k, v in pairs.items():
+                conn.execute(
+                    "INSERT INTO state(key,value) VALUES(?,?) "
+                    "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                    (k, str(v)),
+                )
+
+    def get_states(self) -> Dict[str, str]:
+        return {r["key"]: r["value"] for r in self._connect().execute("SELECT key,value FROM state")}
+
+    # ------------------------------ 电影 ----------------------------------
+    def upsert_movie(self, movie: Movie, *, conn: Optional[sqlite3.Connection] = None) -> None:
+        sql = (
+            "INSERT INTO movies(subject_id,title,original_title,year,rating,rating_count,genres,countries,"
+            "languages,directors,actors,cover_url,url,duration,summary,source,updated_at) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
+            "ON CONFLICT(subject_id) DO UPDATE SET "
+            "title=excluded.title, original_title=excluded.original_title, year=excluded.year, "
+            "rating=excluded.rating, rating_count=excluded.rating_count, genres=excluded.genres, "
+            "countries=excluded.countries, languages=excluded.languages, directors=excluded.directors, "
+            "actors=excluded.actors, cover_url=excluded.cover_url, url=excluded.url, "
+            "duration=excluded.duration, summary=excluded.summary, source=excluded.source, "
+            "updated_at=excluded.updated_at"
+        )
+        if conn is not None:
+            conn.execute(sql, movie.to_params())
+        else:
+            with self.transaction() as c:
+                c.execute(sql, movie.to_params())
+
+    def upsert_movies(self, movies: Iterable[Movie]) -> int:
+        n = 0
+        with self.transaction() as conn:
+            for m in movies:
+                self.upsert_movie(m, conn=conn)
+                n += 1
+        return n
+
+    def get_movie(self, subject_id: str) -> Optional[Movie]:
+        row = self._connect().execute("SELECT * FROM movies WHERE subject_id=?", (subject_id,)).fetchone()
+        return Movie.from_row(row) if row else None
+
+    def all_movies(self) -> List[Movie]:
+        return [Movie.from_row(r) for r in self._connect().execute("SELECT * FROM movies")]
+
+    def all_movie_sids(self) -> set:
+        return {r["subject_id"] for r in self._connect().execute("SELECT subject_id FROM movies")}
+
+    def delete_movie(self, subject_id: str) -> None:
+        with self.transaction() as conn:
+            conn.execute("DELETE FROM movies WHERE subject_id=?", (subject_id,))
+
+    # ------------------------------ 本地文件 ------------------------------
+    def upsert_local_file(self, lf: LocalFile, *, conn: Optional[sqlite3.Connection] = None) -> None:
+        sql = (
+            "INSERT INTO local_files(path,subject_id,folder,parsed_cn,parsed_en,parsed_year,display_cn,size,mtime) "
+            "VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(path) DO UPDATE SET "
+            "subject_id=excluded.subject_id, folder=excluded.folder, parsed_cn=excluded.parsed_cn, "
+            "parsed_en=excluded.parsed_en, parsed_year=excluded.parsed_year, "
+            "display_cn=excluded.display_cn, size=excluded.size, mtime=excluded.mtime"
+        )
+        if conn is not None:
+            conn.execute(sql, lf.to_params())
+        else:
+            with self.transaction() as c:
+                c.execute(sql, lf.to_params())
+
+    def all_local_paths(self) -> set:
+        return {r["path"] for r in self._connect().execute("SELECT path FROM local_files")}
+
+    def all_local_files(self) -> List[LocalFile]:
+        return [LocalFile.from_row(r) for r in self._connect().execute("SELECT * FROM local_files")]
+
+    def delete_local_files(self, paths: Iterable[str]) -> int:
+        paths = list(paths)
+        if not paths:
+            return 0
+        with self.transaction() as conn:
+            conn.executemany("DELETE FROM local_files WHERE path=?", [(p,) for p in paths])
+        return len(paths)
+
+    def local_sids(self) -> set:
+        return {r["subject_id"] for r in self._connect().execute("SELECT DISTINCT subject_id FROM local_files") if r["subject_id"]}
+
+    # ------------------------------ 已看记录 ------------------------------
+    def upsert_watched(self, rec: WatchedRecord, *, conn: Optional[sqlite3.Connection] = None) -> None:
+        sql = (
+            "INSERT INTO watched(subject_id,title,my_rating,my_date,comment,tags,updated_at) "
+            "VALUES(?,?,?,?,?,?,?) ON CONFLICT(subject_id) DO UPDATE SET "
+            "title=excluded.title, my_rating=excluded.my_rating, my_date=excluded.my_date, "
+            "comment=excluded.comment, tags=excluded.tags, updated_at=excluded.updated_at"
+        )
+        if conn is not None:
+            conn.execute(sql, rec.to_params())
+        else:
+            with self.transaction() as c:
+                c.execute(sql, rec.to_params())
+
+    def upsert_watched_many(self, recs: Iterable[WatchedRecord]) -> int:
+        n = 0
+        with self.transaction() as conn:
+            for r in recs:
+                self.upsert_watched(r, conn=conn)
+                n += 1
+        return n
+
+    def all_watched(self) -> List[WatchedRecord]:
+        return [WatchedRecord.from_row(r) for r in self._connect().execute("SELECT * FROM watched")]
+
+    def all_watched_sids(self) -> set:
+        return {r["subject_id"] for r in self._connect().execute("SELECT subject_id FROM watched")}
+
+    def watched_fingerprints(self) -> Dict[str, tuple]:
+        """返回 {sid: (my_rating, comment, tags_tuple)}，用于增量检测。"""
+        return {
+            r["subject_id"]: (r["my_rating"], r["comment"] or "", tuple(json.loads(r["tags"] or "[]")))
+            for r in self._connect().execute("SELECT subject_id,my_rating,comment,tags FROM watched")
+        }
+
+    def delete_watched(self, sids: Iterable[str]) -> int:
+        sids = list(sids)
+        if not sids:
+            return 0
+        with self.transaction() as conn:
+            conn.executemany("DELETE FROM watched WHERE subject_id=?", [(s,) for s in sids])
+        return len(sids)
+
+    # ------------------------------ 视图数据 ------------------------------
+    def build_movies_view(self) -> List[Dict[str, Any]]:
+        """合并三张表，生成前端所需的两层播放器视图（本地 + 已看 + 仅记录）。"""
+        conn = self._connect()
+        movies = {m.subject_id: m for m in self.all_movies()}
+        watched = {w.subject_id: w for w in self.all_watched()}
+        files = self.all_local_files()
+
+        # 一个 subject_id 可能对应多个本地文件：合并为一条，files 列表保留全部
+        local_groups: Dict[str, List[LocalFile]] = {}
+        for lf in files:
+            if lf.subject_id:
+                local_groups.setdefault(lf.subject_id, []).append(lf)
+
+        rows: Dict[str, Dict[str, Any]] = {}
+        # 1) 本地影片（以 local_files 的 sid 为准）
+        for sid, lfs in local_groups.items():
+            m = movies.get(sid)
+            w = watched.get(sid)
+            first = lfs[0]
+            rows[sid] = self._compose(sid, m, w, first, [f.path for f in lfs])
+
+        # 2) 仅存在于已看记录、本地没有的影片
+        for sid, w in watched.items():
+            if sid in rows:
+                continue
+            m = movies.get(sid)
+            rows[sid] = self._compose(sid, m, w, None, [])
+
+        # 3) 仅有元数据、既无本地也无已看（极少，如手工补录）
+        for sid, m in movies.items():
+            if sid not in rows:
+                rows[sid] = self._compose(sid, m, None, None, [])
+
+        return list(rows.values())
+
+    @staticmethod
+    def _compose(sid: str, m: Optional[Movie], w: Optional[WatchedRecord],
+                 first_file: Optional[LocalFile], files: List[str]) -> Dict[str, Any]:
+        """把三源数据合成一条前端电影记录。文件信息优先补齐全名。"""
+        def val(attr: str, default: Any) -> Any:
+            return getattr(m, attr) if m else default
+
+        title = val("title", "") or (w.title if w else "") or (first_file.display_cn if first_file else "")
+        return {
+            "subject_id": sid,
+            "title": title,
+            "original_title": val("original_title", ""),
+            "year": val("year", None),
+            "rating": val("rating", None),
+            "rating_count": val("rating_count", None),
+            "genres": val("genres", []),
+            "countries": val("countries", []),
+            "languages": val("languages", []),
+            "directors": val("directors", []),
+            "actors": val("actors", []),
+            "duration": val("duration", ""),
+            "summary": val("summary", ""),
+            "cover": val("cover_url", ""),
+            "url": val("url", "") or (f"https://movie.douban.com/subject/{sid}/" if sid else ""),
+            # 前端展示字段
+            "query_cn": (first_file.parsed_cn if first_file else "") or (w.title if w else ""),
+            "query_en": (first_file.parsed_en if first_file else ""),
+            "local": bool(first_file),
+            "watched": bool(w),
+            "my_rating": w.my_rating if w else None,
+            "my_date": w.my_date if w else "",
+            "comment": w.comment if w else "",
+            "files": files,
+            "folder": first_file.folder if first_file else "",
+        }
+
+    # ------------------------------ 统计 ----------------------------------
+    def counts(self) -> Dict[str, int]:
+        conn = self._connect()
+        def one(sql: str) -> int:
+            return conn.execute(sql).fetchone()[0]
+        return {
+            "movies": one("SELECT COUNT(*) FROM movies"),
+            "local_files": one("SELECT COUNT(*) FROM local_files"),
+            "local_movies": one("SELECT COUNT(DISTINCT subject_id) FROM local_files WHERE subject_id<>''"),
+            "watched": one("SELECT COUNT(*) FROM watched"),
+            "both": one("SELECT COUNT(*) FROM watched WHERE subject_id IN (SELECT DISTINCT subject_id FROM local_files)"),
+        }
+
+    def close(self) -> None:
+        conn = getattr(self._local, "conn", None)
+        if conn is not None:
+            conn.close()
+            self._local.conn = None

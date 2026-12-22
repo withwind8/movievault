@@ -1,0 +1,107 @@
+"""同步编排器：把本地扫描、豆瓣同步、海报、网页重建串成一次原子化流程。
+
+提供同步锁（同一时刻只允许一个同步任务运行），供调度器、Web API、通知钩子共用。
+"""
+from __future__ import annotations
+
+import threading
+from dataclasses import dataclass
+from typing import Any, Dict, Optional
+
+from .config import Config
+from .db import Store, now_str
+from .douban_service import DoubanService, SyncReport
+from .http_client import DoubanHTTP
+from .renderer import Renderer
+from .scanner import diff_files, scan_paths
+
+
+@dataclass
+class SyncOutcome:
+    ok: bool
+    report: SyncReport
+
+
+class SyncEngine:
+    """同步入口，线程安全。"""
+
+    def __init__(self, cfg: Config, store: Store, http: DoubanHTTP,
+                 douban: DoubanService, renderer: Renderer):
+        self.cfg = cfg
+        self.store = store
+        self.http = http
+        self.douban = douban
+        self.renderer = renderer
+        self._lock = threading.Lock()
+        self._running = False
+        self._last_outcome: Optional[SyncOutcome] = None
+
+    @property
+    def running(self) -> bool:
+        return self._running
+
+    def status(self) -> Dict[str, Any]:
+        state = self.store.get_states()
+        return {
+            "running": self._running,
+            "last_sync": state.get("last_sync", ""),
+            "watched_count": state.get("watched_count", ""),
+            "watched_last_sync": state.get("watched_last_sync", ""),
+            "counts": self.store.counts(),
+            "last_report": self._last_outcome.report.as_dict() if self._last_outcome else None,
+        }
+
+    def run(self, *, force: bool = False, rebuild: Optional[bool] = None) -> SyncOutcome:
+        """执行一次同步。force=True 时强制全量刷新已看与评分。"""
+        if not self._lock.acquire(blocking=False):
+            return SyncOutcome(ok=False, report=SyncReport(errors=["同步正在进行中"]))
+        self._running = True
+        report = SyncReport(started_at=now_str())
+        try:
+            lib = self.cfg.section("library")
+            # 1) 本地文件扫描（零网络）
+            current = scan_paths(
+                lib.get("paths", []), lib.get("video_extensions", []), lib.get("exclude_dirs", []),
+            )
+            known = self.store.all_local_paths()
+            added, removed = diff_files(current, known)
+            report.local_added = added
+            report.local_removed = removed
+            if removed:
+                self.store.delete_local_files(removed)
+            for path in added:
+                lf = current[path]
+                self.douban.match_local(lf, report)
+                self.store.upsert_local_file(lf)
+
+            # 2) 豆瓣已看 + 评分（增量）
+            self.douban.sync_watched(report, force=force)
+            self.douban.refresh_ratings(report, force=force)
+
+            # 3) 海报（只补缺失）
+            self.douban.sync_posters(report)
+
+            # 4) 重建网页
+            do_rebuild = rebuild
+            if do_rebuild is None:
+                do_rebuild = bool(self.cfg.section("scheduler").get("rebuild_after_sync", True))
+            if do_rebuild:
+                self.renderer.render()
+
+            self.store.set_states({
+                "last_sync": now_str(),
+                "local_files": len(current),
+            })
+            report.finished_at = now_str()
+            outcome = SyncOutcome(ok=True, report=report)
+            self._last_outcome = outcome
+            return outcome
+        except Exception as exc:  # noqa: BLE001 - 保证任何异常都记录且不锁死
+            report.errors.append(f"同步异常: {exc!r}")
+            report.finished_at = now_str()
+            outcome = SyncOutcome(ok=False, report=report)
+            self._last_outcome = outcome
+            return outcome
+        finally:
+            self._running = False
+            self._lock.release()

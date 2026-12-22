@@ -1,0 +1,109 @@
+# =============================================================================
+# MovieVault 配置文件示例
+# 复制为 config.yaml 后按需修改。所有配置项都有合理默认值，可只写想覆盖的部分。
+# 环境变量覆盖：任意配置项可用 MOVIEVAULT_ 前缀 + 下划线大写路径覆盖，例如
+#   MOVIEVAULT_DOUBAN_USER_ID=YOUR_DOUBAN_UID
+#   MOVIEVAULT_SERVER_PORT=8080
+#   MOVIEVAULT_LIBRARY_PATHS=/movies,/mnt/share/films   (逗号分隔)
+# =============================================================================
+
+# ----------------------------- 影片文件库 -----------------------------------
+library:
+  # 容器内可访问的电影目录（可多个）。群晖 Docker 需在 compose 里把宿主机目录挂载进来。
+  paths:
+    - /movies
+  # 视为视频文件的扩展名（小写比较）
+  video_extensions: [".mp4", ".mkv", ".avi", ".rmvb", ".mov", ".wmv", ".flv", ".ts", ".m2ts"]
+  # 扫描时跳过的目录名（相对路径任一层命中即跳过）
+  exclude_dirs: [".workbuddy", ".movie_site", "posters", "movie-vault", "@eaDir", "#recycle", ".git"]
+  # 启动后立即扫描一次（随后按 scheduler 节奏执行）
+  scan_on_start: true
+
+# ----------------------------- 豆瓣账号 -------------------------------------
+douban:
+  enabled: true
+  user_id: "YOUR_DOUBAN_UID"          # 豆瓣数字 UID
+  nickname: "你的昵称"            # 仅用于页面展示
+  # 观看状态：done=已看；如需其它状态可改为 wish / doing（一般保持 done）
+  status: done
+  # 每页条目数（rexxar 接口经验值 50 稳定）
+  page_size: 50
+  # 是否同步"我的评分/短评/观看日期"（需要接口返回这些字段）
+  sync_my_rating: true
+  # 权威 ID 覆盖：片名关键词 -> 豆瓣 subject_id。
+  # 用于搜索接口按片名匹配不可靠时手动指定（如老版被新版淹没）。键为文件名包含的子串。
+  id_overrides:
+    "切肤之爱": "1302047"
+    "自杀俱乐部": "3240436"
+
+# ----------------------------- 数据存储 -------------------------------------
+storage:
+  # SQLite 元数据文件（容器内路径）。建议放在持久化卷中。
+  data_dir: /data
+  sqlite_name: library.db
+  # 海报目录（容器内路径），文件名 = {subject_id}.webp
+  poster_dir: /data/posters
+  # 网页里海报引用路径前缀（相对站点根）。因为服务直接 serve poster_dir，保持 /posters/
+  poster_url_prefix: /posters/
+
+# ----------------------------- Web 服务 -------------------------------------
+server:
+  host: "0.0.0.0"
+  port: 8080
+  # 页面文案
+  page_title: "私人电影库"
+  page_subtitle: "本地收藏 · 豆瓣观影记录 · 浏览 · 筛选 · 发现你的下一部好电影"
+  # 管理 API 访问令牌（留空则不鉴权；建议设置一个随机串，保护 /api/sync、/api/notify）
+  api_token: ""
+  # 站点对外基础 URL（可选，仅用于日志/通知回显）
+  public_base_url: ""
+
+# ----------------------------- 定时调度 -------------------------------------
+scheduler:
+  enabled: true
+  # interval=每隔 N 小时；cron=每天固定时刻（HH:MM）
+  mode: interval              # interval | cron
+  interval_hours: 6
+  cron_at: "03:30"            # mode=cron 时生效（容器本地时间，建议 TZ=Asia/Shanghai）
+  # 启动后是否立即执行一次完整同步
+  run_on_start: true
+  # 本地电影豆瓣评分的强制全量刷新周期（天）；已看电影评分随记录自动更新
+  rating_refresh_days: 7
+  # 视图（HTML/JSON）在每次同步后自动重建
+  rebuild_after_sync: true
+
+# ----------------------------- 反爬 / 网络 ----------------------------------
+# 脚本会按这些参数控制节奏，遇到 403/429/空结果自动退避与熔断冷却。
+network:
+  # 请求超时（秒）
+  timeout: 25
+  # 单次请求失败重试次数
+  retries: 3
+  # 相邻请求基础间隔（秒），实际会叠加随机抖动
+  request_delay: 0.6
+  delay_jitter: 0.4
+  # 退避基数（秒）：第 n 次失败等待 backoff_base * 2^n + 抖动
+  backoff_base: 2.0
+  # 连续空结果/限流达到阈值后熔断冷却（秒）
+  circuit_threshold: 3
+  circuit_cooldown: 60
+  # 海报下载并发数
+  poster_workers: 4
+  # 自定义 UA（留空使用内置 UA 池）。对用户代理做轮询以降低被识别概率。
+  user_agents: []
+
+# ----------------------------- 文件变化通知（可选） --------------------------
+# 群晖等 NAS 可在文件增删后调用 HTTP 钩子主动触发增量同步，从而不必等定时任务。
+# 该能力完全可选：不配置时服务依靠 scheduler 定时扫描，功能不受影响。
+notifier:
+  enabled: false
+  # Webhook 触发路径（POST）。收到后按 debounce_seconds 合并连续通知再同步。
+  webhook_path: /api/notify
+  debounce_seconds: 8
+  # 可选：仅当请求头 X-Notify-Token 等于该值才接受（留空则不校验）
+  notify_token: ""
+
+# ----------------------------- 日志 -----------------------------------------
+logging:
+  level: INFO                 # DEBUG | INFO | WARNING | ERROR
+  file: ""                    # 留空只输出到 stdout（Docker 推荐），可设为 /data/movievault.log

@@ -1,0 +1,86 @@
+"""pytest 公共夹具：临时配置、临时 Store、mock HTTP 客户端。"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pytest
+
+# 保证从项目根运行时能 import app
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from app.config import Config  # noqa: E402
+from app.db import Store  # noqa: E402
+
+
+@pytest.fixture
+def cfg(tmp_path):
+    """最小可用配置（douban 关闭，避免任何真实网络）。"""
+    data = tmp_path / "data"
+    data.mkdir()
+    return Config({
+        "library": {
+            "paths": [str(tmp_path)],
+            "video_extensions": [".mp4", ".mkv"],
+            "exclude_dirs": ["posters", "movie-vault"],
+            "scan_on_start": False,
+        },
+        "douban": {
+            "enabled": False, "user_id": "YOUR_DOUBAN_UID", "nickname": "测试", "status": "done",
+            "page_size": 50, "sync_my_rating": True, "id_overrides": {},
+        },
+        "storage": {
+            "data_dir": str(data), "sqlite_name": "test.db",
+            "poster_dir": str(data / "posters"), "poster_url_prefix": "/posters/",
+        },
+        "server": {"host": "127.0.0.1", "port": 18080, "page_title": "测试片库",
+                   "page_subtitle": "", "api_token": "secret", "public_base_url": ""},
+        "scheduler": {"enabled": False, "mode": "interval", "interval_hours": 6,
+                      "cron_at": "03:30", "run_on_start": False,
+                      "rating_refresh_days": 7, "rebuild_after_sync": True},
+        "network": {"timeout": 5, "retries": 2, "request_delay": 0, "delay_jitter": 0,
+                    "backoff_base": 0.01, "circuit_threshold": 3, "circuit_cooldown": 0.01,
+                    "poster_workers": 2, "user_agents": []},
+        "notifier": {"enabled": False, "webhook_path": "/api/notify",
+                     "debounce_seconds": 0.1, "notify_token": ""},
+        "logging": {"level": "INFO", "file": ""},
+    })
+
+
+@pytest.fixture
+def store(cfg):
+    s = Store(Path(cfg.section("storage")["data_dir"]) / "test.db")
+    yield s
+    s.close()
+
+
+class FakeHTTP:
+    """可编排的假 HTTP 客户端：按预设返回值响应，不触网。"""
+
+    def __init__(self, *, interests=None, abstracts=None, searches=None, poster=None):
+        self.interests_pages = interests or {}
+        self.abstracts = abstracts or {}
+        self.searches = searches or {}
+        self.poster_data = poster or b""
+        self.calls = []
+
+    def interests(self, user_id, status, start, count):
+        self.calls.append(("interests", start, count))
+        return self.interests_pages.get(start)
+
+    def abstract(self, sid):
+        self.calls.append(("abstract", sid))
+        return self.abstracts.get(sid)
+
+    def rexxar_search(self, query):
+        self.calls.append(("search", query))
+        return self.searches.get(query, [])
+
+    def poster_bytes(self, url):
+        self.calls.append(("poster", url))
+        return self.poster_data or None
+
+
+@pytest.fixture
+def fake_http():
+    return FakeHTTP

@@ -1,0 +1,88 @@
+"""渲染器与 Web 服务测试。"""
+from __future__ import annotations
+
+import json
+import threading
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+import pytest
+
+from app.models import LocalFile, Movie, WatchedRecord
+from app.renderer import Renderer
+from app.server import WebServer
+from app.sync import SyncEngine
+
+
+@pytest.fixture
+def template(tmp_path, monkeypatch):
+    tpl = tmp_path / "index.html"
+    tpl.write_text(
+        "<title>__PAGE_TITLE__</title><h1>__PAGE_SUBTITLE__</h1>"
+        "<script>const MOVIES = __MOVIES_JSON__;</script>", encoding="utf-8",
+    )
+    monkeypatch.setenv("MOVIEVAULT_TEMPLATE", str(tpl))
+    return tpl
+
+
+def make_renderer(cfg, store, template):
+    cfg.section("server")["output_dir"] = str(Path(cfg.section("storage")["data_dir"]))
+    return Renderer(cfg, store, {"1": "/posters/1.webp"})
+
+
+def test_render_injects_data_and_text(cfg, store, template):
+    store.upsert_movie(Movie(subject_id="1", title="测试电影", year=2020, rating=8.5, genres=["剧情"]))
+    store.upsert_local_file(LocalFile(path="a.mp4", subject_id="1"))
+    r = make_renderer(cfg, store, template)
+    out = r.render()
+    html = out.read_text(encoding="utf-8")
+    assert "测试片库" in html
+    assert "MY_MOVIES" not in html
+    data = json.loads(html.split("const MOVIES = ", 1)[1].split(";", 1)[0])
+    assert data[0]["title"] == "测试电影"
+    assert data[0]["cover"] == "/posters/1.webp"
+    assert data[0]["local"] is True
+
+
+def test_render_uses_local_poster_only(cfg, store, template):
+    store.upsert_movie(Movie(subject_id="9", title="远程海报", cover_url="https://img.doubanio.com/x.jpg"))
+    store.upsert_local_file(LocalFile(path="x.mp4", subject_id="9"))
+    r = make_renderer(cfg, store, template)
+    data = json.loads(r.data_json())
+    assert data[0]["cover"] == ""  # 未下载 -> 不用远程地址（防盗链）
+
+
+def test_server_endpoints(cfg, store, template):
+    from app.douban_service import DoubanService
+    from app.http_client import DoubanHTTP
+    http = DoubanHTTP(cfg, sleep=lambda _: None)
+    douban = DoubanService(cfg, store, http)
+    engine = SyncEngine(cfg, store, http, douban, make_renderer(cfg, store, template))
+    make_renderer(cfg, store, template).render()
+    server = WebServer(cfg, engine, make_renderer(cfg, store, template))
+    server.port = 0  # 让 OS 分配端口
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    time.sleep(0.3)
+    port = server._httpd.server_address[1]
+    base = f"http://127.0.0.1:{port}"
+
+    try:
+        assert urllib.request.urlopen(base + "/api/health").status == 200
+        status = json.loads(urllib.request.urlopen(base + "/api/status").read())
+        assert "counts" in status and status["running"] is False
+        html = urllib.request.urlopen(base + "/").read().decode()
+        assert "测试片库" in html
+        movies = json.loads(urllib.request.urlopen(base + "/api/movies").read())
+        assert isinstance(movies, list)
+        # 鉴权：POST sync 无 token -> 401
+        req = urllib.request.Request(base + "/api/sync", data=b"{}", method="POST")
+        try:
+            urllib.request.urlopen(req)
+            assert False, "应返回 401"
+        except urllib.error.HTTPError as e:
+            assert e.code == 401
+    finally:
+        server.shutdown()

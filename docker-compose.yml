@@ -1,0 +1,35 @@
+# =============================================================================
+# docker-compose.yml —— 群晖 Container Manager / Docker Compose 部署模板
+# 使用前：
+#   1. 复制 config.example.yaml 为 config.yaml 并按实际情况修改（尤其 library.paths）
+#   2. 复制 .env.example 为 .env，把路径改成群晖上的真实路径
+#   3. 群晖 Container Manager 可直接导入本文件作为项目
+# =============================================================================
+services:
+  movievault:
+    build: .
+    # 也可改用预构建镜像（把镜像 push 到你的仓库后）：
+    # image: yourname/movievault:latest
+    container_name: movievault
+    restart: unless-stopped
+    ports:
+      - "${MOVIELIB_HOST_PORT:-8080}:8080"
+    volumes:
+      # 配置文件（只读挂载）
+      - "${MOVIELIB_CONFIG:-./config.yaml}:/app/config.yaml:ro"
+      # 持久化数据：SQLite 元数据 + 海报（务必挂载，否则重建容器丢数据）
+      - "${MOVIELIB_DATA:-./data}:/data"
+      # 电影文件库（只读挂载，容器内的 /movies 应与 config.yaml 的 library.paths 一致）
+      - "${MOVIELIB_MEDIA:-/volume1/movies}:/movies:ro"
+    environment:
+      TZ: Asia/Shanghai
+      # 用环境变量覆盖敏感项/易变项，避免改配置文件（可选，优先级高于 config.yaml）
+      # MOVIEVAULT_DOUBAN_USER_ID: "YOUR_DOUBAN_UID"
+      # MOVIEVAULT_SERVER_API_TOKEN: "change-me"
+      # MOVIEVAULT_LIBRARY_PATHS: "/movies"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8080/api/health',timeout=3)"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      start_period: 30s

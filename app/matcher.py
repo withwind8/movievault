@@ -1,0 +1,168 @@
+"""片名 -> 豆瓣 subject_id 匹配，以及豆瓣数据规范化。
+
+关键经验（来自旧项目踩坑）：
+- 豆瓣搜索按片名匹配不可靠：新版/未上映版会淹没老版（如"切肤之爱"搜出 2027 版，
+  "阿拉丁"搜出 2019 版）。因此：
+  1) 优先使用配置里的权威 ID 覆盖 id_overrides（文件名关键词 -> subject_id）；
+  2) 否则用 rexxar 搜索候选，并按"年份差 + 片名相似度"打分选最佳；
+  3) 有年份时强烈惩罚年份不符的候选，避免新旧版错配。
+- 已知 subject_id 时直接取详情，绝不再走搜索（这是修复错配的根本手段）。
+"""
+from __future__ import annotations
+
+import re
+from typing import Any, Dict, List, Optional, Tuple
+
+from .scanner import ParsedName
+
+# 国家/地区规范化：港澳台统一前缀（合规要求），中国别名归一
+REGION_ALIAS = {
+    "香港": "中国香港", "中国香港": "中国香港",
+    "台湾": "中国台湾", "中国台湾": "中国台湾",
+    "澳门": "中国澳门", "中国澳门": "中国澳门",
+    "中国大陆": "中国大陆", "中国": "中国大陆", "大陆": "中国大陆",
+}
+
+# 国家 -> 语言推断（仅在接口未返回语言时兜底）
+REGION_LANG = [
+    (r"美国|英国|加拿大|澳大利亚|新西兰|爱尔兰", "英语"),
+    (r"日本", "日语"), (r"韩国", "韩语"),
+    (r"中国|香港|台湾|澳门", "汉语普通话"),
+    (r"法国|比利时|瑞士", "法语"), (r"德国|奥地利", "德语"),
+    (r"西班牙|墨西哥|阿根廷|智利|哥伦比亚", "西班牙语"),
+    (r"意大利", "意大利语"), (r"印度", "印地语"),
+    (r"丹麦", "丹麦语"), (r"瑞典", "瑞典语"), (r"挪威", "挪威语"), (r"芬兰", "芬兰语"),
+    (r"波兰", "波兰语"), (r"荷兰", "荷兰语"), (r"俄罗斯|苏联", "俄语"),
+    (r"伊朗|波斯", "波斯语"), (r"泰国", "泰语"), (r"以色列", "希伯来语"),
+    (r"土耳其", "土耳其语"), (r"巴西|葡萄牙", "葡萄牙语"),
+    (r"匈牙利", "匈牙利语"), (r"希腊", "希腊语"), (r"捷克", "捷克语"),
+]
+FILE_LANG = [
+    (r"国语|国英|国粤|国台|普通话|国日|国粤日", "汉语普通话"),
+    (r"日语|国日", "日语"), (r"韩语", "韩语"), (r"英语", "英语"),
+    (r"粤语", "粤语"), (r"台语", "闽南语"),
+    (r"波兰语", "波兰语"), (r"波斯语", "波斯语"), (r"西班牙语", "西班牙语"),
+]
+
+
+def norm_regions(text: str, limit: int = 3) -> List[str]:
+    """'法国 德国 香港' -> ['法国','德国','中国香港']。"""
+    out: List[str] = []
+    for part in re.split(r"[\s/、,，]+", (text or "").strip()):
+        if not part:
+            continue
+        part = REGION_ALIAS.get(part, part)
+        if part not in out:
+            out.append(part)
+    return out[:limit]
+
+
+def infer_languages(countries: List[str], filename: str = "", limit: int = 3) -> List[str]:
+    """从国家与文件名推断语言（接口无语言字段时兜底）。"""
+    langs: List[str] = []
+    for country in countries:
+        for pat, lang in REGION_LANG:
+            if re.search(pat, country) and lang not in langs:
+                langs.append(lang)
+    for pat, lang in FILE_LANG:
+        if re.search(pat, filename) and lang not in langs:
+            langs.append(lang)
+    return langs[:limit] or ["其他"]
+
+
+def _year_of(cand: Dict[str, Any]) -> Optional[int]:
+    try:
+        return int(str(cand.get("year") or "")[:4]) or None
+    except (ValueError, TypeError):
+        return None
+
+
+def score_candidate(cand: Dict[str, Any], parsed: ParsedName) -> float:
+    """给搜索候选打分，越高越匹配。"""
+    cy = _year_of(cand)
+    score = 0.0
+    if parsed.year and cy:
+        score -= min(abs(cy - parsed.year), 30)          # 年份差惩罚（最多 30）
+    elif cy is None:
+        score -= 5                                        # 无年份条目降权
+    title = str(cand.get("title") or "")
+    orig = str(cand.get("original_title") or "")
+    sub = str(cand.get("sub_title") or "")
+    if parsed.cn and (parsed.cn in title or title in parsed.cn):
+        score += 12
+    if parsed.en:
+        pe = parsed.en.lower()
+        if pe and (pe in orig.lower() or pe in sub.lower() or orig.lower().startswith(pe[:12])):
+            score += 10
+    return score
+
+
+def pick_best(candidates: List[Dict[str, Any]], parsed: ParsedName) -> Optional[Dict[str, Any]]:
+    """从候选中选出最佳；无候选返回 None。"""
+    best, best_score = None, float("-inf")
+    for cand in candidates:
+        s = score_candidate(cand, parsed)
+        if s > best_score:
+            best, best_score = cand, s
+    return best
+
+
+def override_sid(file_or_title: str, overrides: Dict[str, str]) -> Optional[str]:
+    """文件名/片名命中任一关键词则返回其权威 subject_id（最长关键词优先）。"""
+    hit = None
+    for key in sorted(overrides, key=len, reverse=True):
+        if key and key in file_or_title:
+            hit = str(overrides[key])
+            break
+    return hit
+
+
+def parse_abstract(subject_id: str, sub: Dict[str, Any], *, filename: str = "",
+                   title_hint: str = "", source: str = "douban") -> Dict[str, Any]:
+    """把 subject_abstract 返回对象规范化为 Movie 可 upsert 的字典。
+
+    abstract 典型字段：title(含 "(原名)")、year/release_year、rate、types、region、
+    directors、actors、duration、short_comment、cover。
+    """
+    raw_title = sub.get("title") or title_hint or ""
+    m = re.match(r"^(.*?)\s+[^\s].*?\(([^)]*)\)\s*$", raw_title)
+    if m:
+        title, orig = m.group(1).strip(), m.group(2).strip()
+    else:
+        title = re.sub(r"\s*\([^)]*\)\s*$", "", raw_title).strip() or title_hint
+        orig = ""
+    region = sub.get("region") or ""
+    countries = norm_regions(region)
+    langs = infer_languages(countries, filename)
+    rate = sub.get("rate")
+    try:
+        rating = float(rate) if rate and str(rate).replace(".", "", 1).isdigit() else None
+    except (ValueError, TypeError):
+        rating = None
+    year = None
+    try:
+        year = int(str(sub.get("release_year") or "")[:4]) or None
+    except (ValueError, TypeError):
+        pass
+    rcount = sub.get("rating") or {}
+    if not isinstance(rcount, dict):
+        rcount = {}
+    short = sub.get("short_comment") or {}
+    return {
+        "subject_id": subject_id,
+        "title": title,
+        "original_title": orig,
+        "year": year,
+        "rating": rating,
+        "rating_count": rcount.get("count"),
+        "genres": list(sub.get("types") or [])[:6],
+        "countries": countries,
+        "languages": langs,
+        "directors": list(sub.get("directors") or [])[:5],
+        "actors": list(sub.get("actors") or [])[:5],
+        "cover_url": sub.get("cover") or "",
+        "url": f"https://movie.douban.com/subject/{subject_id}/",
+        "duration": sub.get("duration") or "",
+        "summary": short.get("content", "") if isinstance(short, dict) else "",
+        "source": source,
+    }

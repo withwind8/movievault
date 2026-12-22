@@ -1,0 +1,148 @@
+"""豆瓣同步服务测试：已看记录指纹增量、评分刷新、海报。"""
+from __future__ import annotations
+
+from app.db import Store
+from app.douban_service import (
+    DoubanService, SyncReport, parse_interest, top_fingerprint,
+)
+from app.http_client import DoubanHTTP
+
+
+def interest(sid, star=4, comment="", date="2024-01-01", title=None):
+    return {
+        "subject": {
+            "id": sid, "title": title or f"片{sid}", "year": "2000",
+            "rating": {"value": 8.0, "count": 100},
+            "card_subtitle": "2000 / 日本 / 剧情 / 导演 / 演员",
+            "genres": ["剧情"], "pic": {"normal": "https://img/x.jpg"},
+            "url": f"https://movie.douban.com/subject/{sid}/",
+        },
+        "rating": {"star_count": star},
+        "comment": comment,
+        "create_time": date + " 10:00:00",
+        "tags": ["动画"],
+    }
+
+
+def make_service(cfg, store, http):
+    # 这些测试专注豆瓣同步逻辑，统一开启 douban（conftest 默认关闭以避免误触网）
+    cfg.section("douban")["enabled"] = True
+    return DoubanService(cfg, store, http)
+
+
+def test_top_fingerprint_detects_edit():
+    a = [interest("1", 4, "好")]
+    b = [interest("1", 5, "好")]
+    c = [interest("1", 4, "很好")]
+    assert top_fingerprint(a) != top_fingerprint(b)
+    assert top_fingerprint(a) != top_fingerprint(c)
+    assert top_fingerprint(a) == top_fingerprint([interest("1", 4, "好")])
+
+
+def test_parse_interest():
+    rec = parse_interest(interest("1", 5, "神作", "2023-05-06", "标题"))
+    assert rec.subject_id == "1"
+    assert rec.my_rating == 5
+    assert rec.my_date == "2023-05-06"
+    assert rec.comment == "神作"
+    assert rec.tags == ["动画"]
+
+
+def test_sync_watched_no_change_zero_extra_requests(cfg, store, fake_http):
+    page = {"total": 1, "interests": [interest("1")]}
+    http = fake_http(interests={0: page})
+    svc = make_service(cfg, store, http)
+    rep = SyncReport()
+    svc.sync_watched(rep)
+    assert rep.watched_count == 1
+    assert ("interests", 0, 50) in http.calls
+    # 第二次：指纹一致，只拉第0页，不再翻页
+    http.calls.clear()
+    rep2 = SyncReport()
+    svc.sync_watched(rep2)
+    assert rep2.watched_changed is False
+    assert http.calls == [("interests", 0, 50)]
+
+
+def test_sync_watched_detects_add_and_rating_change(cfg, store, fake_http):
+    page1 = {"total": 1, "interests": [interest("1", 4, "好")]}
+    http = fake_http(interests={0: page1})
+    svc = make_service(cfg, store, http)
+    svc.sync_watched(SyncReport())
+    assert store.get_movie("1").rating == 8.0
+
+    # 修改评分+短评，并新增一部
+    page2 = {"total": 2, "interests": [interest("1", 5, "神作"), interest("2", 3, "一般")]}
+    http.interests_pages = {0: page2}
+    rep = SyncReport()
+    svc.sync_watched(rep)
+    assert rep.watched_changed is True
+    assert rep.watched_added == 1
+    assert store.get_movie("1").rating == 8.0  # 电影元数据不变
+    assert store.all_watched()[0].subject_id in {"1", "2"}
+    assert store.watched_fingerprints()["1"][0] == 5  # 我的星级已更新
+
+
+def test_sync_watched_removes_deleted(cfg, store, fake_http):
+    http = fake_http(interests={0: {"total": 2, "interests": [interest("1"), interest("2")]}})
+    svc = make_service(cfg, store, http)
+    svc.sync_watched(SyncReport())
+    assert len(store.all_watched()) == 2
+    http.interests_pages = {0: {"total": 1, "interests": [interest("1")]}}
+    rep = SyncReport()
+    svc.sync_watched(rep)
+    assert rep.watched_removed == 1
+    assert store.all_watched_sids() == {"1"}
+
+
+def test_match_local_with_override(cfg, store, fake_http):
+    cfg.section("douban")["enabled"] = True
+    cfg.section("douban")["id_overrides"] = {"切肤之爱": "1302047"}
+    store.upsert_local_file(__import__("app").models.LocalFile(path="切肤之爱.1999.mkv"))
+    http = fake_http(abstracts={"1302047": {
+        "title": "切肤之爱 Audition(オーディション)", "release_year": "1999",
+        "rate": "7.1", "types": ["剧情"], "region": "日本", "directors": ["三池崇史"],
+    }})
+    svc = make_service(cfg, store, http)
+    from app.models import LocalFile
+    lf = LocalFile(path="切肤之爱.1999.mkv")
+    rep = SyncReport()
+    svc.match_local(lf, rep)
+    assert lf.subject_id == "1302047"
+    assert store.get_movie("1302047").rating == 7.1
+    assert ("abstract", "1302047") in http.calls
+
+
+def test_refresh_ratings_only_local_only(cfg, store, fake_http):
+    cfg.section("douban")["enabled"] = True
+    store.upsert_movie(__import__("app").models.Movie(subject_id="1", rating=8.0))
+    store.upsert_movie(__import__("app").models.Movie(subject_id="2", rating=7.0))
+    store.upsert_local_file(__import__("app").models.LocalFile(path="a.mp4", subject_id="1"))
+    store.upsert_local_file(__import__("app").models.LocalFile(path="b.mp4", subject_id="2"))
+    store.upsert_watched(__import__("app").models.WatchedRecord(subject_id="2"))
+    http = fake_http(abstracts={"1": {"rate": "8.5", "rating": {"count": 99}}})
+    svc = make_service(cfg, store, http)
+    rep = SyncReport()
+    svc.refresh_ratings(rep, force=True)
+    assert rep.ratings_refreshed == 1  # 只刷本地独占的"1"
+    assert store.get_movie("1").rating == 8.5
+    assert ("abstract", "2") not in http.calls
+
+
+def test_sync_watched_incomplete_fetch_never_deletes(cfg, store, fake_http):
+    """分页抓取不完整（模拟限流）时，绝不删除已存在的记录。"""
+    # 先建立 5 条已看记录基线
+    base = {"total": 5, "interests": [interest(str(i)) for i in range(1, 6)]}
+    http = fake_http(interests={0: base})
+    svc = make_service(cfg, store, http)
+    svc.sync_watched(SyncReport())
+    assert len(store.all_watched()) == 5
+
+    # 第二次：total 报告 20，但只返回 2 条（模拟后续页被限流返回空）
+    http.interests_pages = {0: {"total": 20, "interests": [interest("1"), interest("2")]}}
+    rep = SyncReport()
+    svc.sync_watched(rep)
+    # 关键：旧记录一条都不能被删
+    assert len(store.all_watched()) == 5
+    assert rep.watched_removed == 0
+    assert any("仅抓取" in e for e in rep.errors)

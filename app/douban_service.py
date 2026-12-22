@@ -1,0 +1,366 @@
+"""豆瓣数据服务：已看记录增量同步、本地影片元数据补全、评分刷新、海报下载。
+
+增量策略（网络请求最少）：
+- 已看记录：拉第 0 页比对 (total, 顶部指纹)。无变化 -> 0 请求；有变化 -> 从 start=0
+  逐页拉取，遇到"整页都在库且指纹一致"即停止（因记录按时间倒序，旧记录不会变）。
+- 评分：已看电影的评分随记录更新；本地独占电影每 rating_refresh_days 天全量刷一次。
+- 本地新增文件：优先 id_overrides，否则 rexxar 搜索 + 年份打分匹配，再取 abstract 详情。
+
+返回结构化 SyncReport，供调度器/API/日志统一使用。
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+from .config import Config
+from .db import Store, now_str
+from .http_client import DoubanHTTP
+from .matcher import (
+    infer_languages, norm_regions, override_sid, parse_abstract,
+    pick_best,
+)
+from .models import LocalFile, Movie, WatchedRecord
+from .scanner import ParsedName, parse_filename
+
+
+@dataclass
+class SyncReport:
+    """一次同步的结果摘要。"""
+    started_at: str = ""
+    finished_at: str = ""
+    local_added: List[str] = field(default_factory=list)
+    local_removed: List[str] = field(default_factory=list)
+    local_matched: List[str] = field(default_factory=list)
+    watched_changed: bool = False
+    watched_count: int = 0
+    watched_added: int = 0
+    watched_removed: int = 0
+    ratings_refreshed: int = 0
+    ratings_changed: int = 0
+    posters_downloaded: int = 0
+    errors: List[str] = field(default_factory=list)
+
+    def as_dict(self) -> Dict[str, Any]:
+        d = self.__dict__.copy()
+        return d
+
+
+def top_fingerprint(interests: List[Dict[str, Any]]) -> str:
+    """第 0 页指纹：subject_id + 我的星级 + 短评，检测增删改。"""
+    fp = [
+        (str((it.get("subject") or {}).get("id") or ""),
+         (it.get("rating") or {}).get("star_count"),
+         (it.get("comment") or "").strip())
+        for it in interests
+    ]
+    return hashlib.md5(json.dumps(fp, ensure_ascii=False).encode("utf-8")).hexdigest()
+
+
+def parse_interest(it: Dict[str, Any]) -> Optional[WatchedRecord]:
+    """把 rexxar interest 条目转成 WatchedRecord。"""
+    s = it.get("subject") or {}
+    sid = str(s.get("id") or "")
+    if not sid:
+        return None
+    mine = it.get("rating") or {}
+    star = mine.get("star_count")
+    try:
+        star = int(star) if star is not None else None
+    except (ValueError, TypeError):
+        star = None
+    return WatchedRecord(
+        subject_id=sid,
+        title=s.get("title") or "",
+        my_rating=star,
+        my_date=str(it.get("create_time") or "")[:10],
+        comment=(it.get("comment") or "").strip(),
+        tags=list(it.get("tags") or []),
+        updated_at=now_str(),
+    )
+
+
+def interest_to_movie(it: Dict[str, Any], *, sync_my_rating: bool = True) -> Optional[Movie]:
+    """从 interest 条目提取电影元数据（评分随记录自带，省去额外请求）。"""
+    s = it.get("subject") or {}
+    sid = str(s.get("id") or "")
+    if not sid:
+        return None
+    r = s.get("rating") or {}
+    try:
+        year = int(str(s.get("year") or "")[:4]) or None
+    except (ValueError, TypeError):
+        year = None
+    parts = [p.strip() for p in (s.get("card_subtitle") or "").split(" / ")]
+    countries = norm_regions(parts[1]) if len(parts) > 1 else []
+    pic = (s.get("pic") or {}).get("normal") or ""
+    try:
+        rating = float(r.get("value")) if r.get("value") else None
+    except (ValueError, TypeError):
+        rating = None
+    return Movie(
+        subject_id=sid,
+        title=s.get("title") or "",
+        original_title=s.get("original_title") or "",
+        year=year, rating=rating,
+        rating_count=r.get("count"),
+        genres=list(s.get("genres") or [])[:6],
+        countries=countries,
+        languages=infer_languages(countries),
+        directors=[x.get("name") for x in (s.get("directors") or []) if isinstance(x, dict) and x.get("name")][:5],
+        actors=[x.get("name") for x in (s.get("actors") or []) if isinstance(x, dict) and x.get("name")][:5],
+        cover_url=pic,
+        url=s.get("url") or f"https://movie.douban.com/subject/{sid}/",
+        source="douban", updated_at=now_str(),
+    )
+
+
+class DoubanService:
+    """编排豆瓣相关同步。"""
+
+    def __init__(self, cfg: Config, store: Store, http: DoubanHTTP):
+        self.cfg = cfg
+        self.store = store
+        self.http = http
+        db = cfg.section("douban")
+        self.enabled: bool = bool(db.get("enabled", True))
+        self.user_id = str(db.get("user_id", ""))
+        self.status = str(db.get("status", "done"))
+        self.page_size = int(db.get("page_size", 50))
+        self.sync_my_rating = bool(db.get("sync_my_rating", True))
+        self.overrides: Dict[str, str] = {str(k): str(v) for k, v in (db.get("id_overrides") or {}).items()}
+        net = cfg.section("network")
+        self.poster_workers = int(net.get("poster_workers", 4))
+        st = cfg.section("storage")
+        self.poster_dir = Path(str(st.get("poster_dir", "/data/posters"))).expanduser()
+        self.poster_dir.mkdir(parents=True, exist_ok=True)
+
+    # ---------------------------- 已看记录 --------------------------------
+    def sync_watched(self, report: SyncReport, *, force: bool = False) -> None:
+        """增量同步已看记录。"""
+        if not self.enabled:
+            return
+        d0 = self.http.interests(self.user_id, self.status, 0, self.page_size)
+        if d0 is None:
+            report.errors.append("无法获取已看记录第0页（网络/限流）")
+            return
+        total = int(d0.get("total") or 0)
+        fp = top_fingerprint(d0.get("interests") or [])
+        stored_total = int(self.store.get_state("watched_total", "-1"))
+        stored_fp = self.store.get_state("watched_fp", "")
+        if not force and total == stored_total and fp == stored_fp:
+            return  # 零变化，0 额外请求
+        report.watched_changed = True
+
+        old_map = self.store.watched_fingerprints()
+        cached: List[Dict[str, Any]] = []
+        start, guard = 0, total // max(self.page_size, 1) + 3
+        page = d0
+        while page and start < max(total, 1) and guard > 0:
+            interests = page.get("interests") or []
+            if not interests:
+                break
+            cached.extend(interests)
+            # 判断整页是否"已知且指纹一致"（旧记录不会变，可提前停止）
+            all_known = True
+            for it in interests:
+                rec = parse_interest(it)
+                if not rec:
+                    continue
+                if rec.subject_id not in old_map or rec.fingerprint()[1:] != old_map[rec.subject_id]:
+                    all_known = False
+                    break
+            if all_known and start > 0:
+                break
+            start += self.page_size
+            guard -= 1
+            if start >= total:
+                break
+            page = self.http.interests(self.user_id, self.status, start, self.page_size)
+
+        # 聚合并去重（按 sid，后出现的覆盖前面的）
+        records: Dict[str, WatchedRecord] = {}
+        movies: Dict[str, Movie] = {}
+        for it in cached:
+            rec = parse_interest(it)
+            if rec:
+                records[rec.subject_id] = rec
+            mov = interest_to_movie(it, sync_my_rating=self.sync_my_rating)
+            if mov:
+                movies[mov.subject_id] = mov
+
+        new_sids = set(records) - set(old_map)
+        gone_sids = set(old_map) - set(records)
+
+        # 抓取完整性守卫：分页过程中若遇限流/网络中断，可能只抓到前几页。
+        # 此时绝不能把"没抓到"误判为"用户删除了"，否则会清空大量已看记录。
+        # 只有实际抓到的记录数达到 total 的 90% 以上，才允许执行删除。
+        coverage = (len(records) / total) if total > 0 else 1.0
+        complete = coverage >= 0.9 or not old_map
+        if not complete and gone_sids:
+            report.errors.append(
+                f"已看记录仅抓取 {len(records)}/{total}（{coverage:.0%}），"
+                f"为保护数据本次未删除 {len(gone_sids)} 条缺失记录"
+            )
+            gone_sids = set()
+
+        self.store.upsert_watched_many(records.values())
+        self.store.upsert_movies(movies.values())
+        if gone_sids:
+            self.store.delete_watched(gone_sids)
+        self.store.set_states({
+            "watched_total": total,
+            "watched_fp": fp,
+            "watched_count": len(records),
+            "watched_last_sync": now_str(),
+        })
+        report.watched_count = len(records)
+        report.watched_added = len(new_sids)
+        report.watched_removed = len(gone_sids)
+
+    # ---------------------------- 本地影片 --------------------------------
+    def match_local(self, lf: LocalFile, report: SyncReport) -> None:
+        """为单个本地文件匹配 subject_id 并补全详情。"""
+        fname = os.path.basename(lf.path)
+        parsed = parse_filename(lf.path)
+        # 1) 权威 ID 覆盖（最高优先级，杜绝搜索错配）
+        sid = override_sid(lf.path, self.overrides)
+        if sid:
+            sub = self.http.abstract(sid)
+            if sub:
+                data = parse_abstract(sid, sub, filename=fname, title_hint=parsed.display_cn, source="manual")
+                data["title"] = data["title"] or lf.display_cn
+                self.store.upsert_movie(Movie(**data))
+                lf.subject_id = sid
+                report.local_matched.append(lf.path)
+                return
+        # 2) 搜索候选 + 年份打分
+        queries = [q for q in (parsed.cn, (parsed.en + " " + str(parsed.year)) if parsed.en and parsed.year else parsed.en) if q]
+        best: Optional[Dict[str, Any]] = None
+        for q in queries:
+            targets = self.http.rexxar_search(q)
+            if not targets:
+                continue
+            cand = pick_best(targets, parsed)
+            if cand and cand.get("id"):
+                best = cand
+                break
+        if not best:
+            report.errors.append(f"未匹配: {lf.path}")
+            return
+        cand_id = str(best["id"])
+        sub = self.http.abstract(cand_id)
+        if sub:
+            data = parse_abstract(cand_id, sub, filename=fname, title_hint=parsed.display_cn)
+            data["title"] = data["title"] or lf.display_cn
+            self.store.upsert_movie(Movie(**data))
+            lf.subject_id = cand_id
+            report.local_matched.append(lf.path)
+        else:
+            report.errors.append(f"详情抓取失败: {lf.path} (id={cand_id})")
+
+    # ---------------------------- 评分刷新 --------------------------------
+    def refresh_ratings(self, report: SyncReport, *, force: bool = False) -> None:
+        """刷新本地影片的豆瓣评分（已看电影评分随记录更新，此处只处理本地独占片）。"""
+        if not self.enabled:
+            return
+        import datetime
+        days = int(self.cfg.section("scheduler").get("rating_refresh_days", 7))
+        last = self.store.get_state("rating_last_time", "")
+        due = force or not last
+        if not due:
+            try:
+                due = (datetime.datetime.now() - datetime.datetime.strptime(last, "%Y-%m-%d %H:%M:%S")).days >= days
+            except ValueError:
+                due = True
+        local_sids = self.store.local_sids()
+        watched_sids = self.store.all_watched_sids()
+        todo = [sid for sid in local_sids if sid not in watched_sids]
+        if not todo:
+            if due:
+                self.store.set_state("rating_last_time", now_str())
+            return
+        if not due:
+            # 未到全量周期：只刷无评分的
+            todo = [sid for sid in todo if not (self.store.get_movie(sid) or Movie(sid)).rating]
+        if not todo:
+            return
+        changed = 0
+        for sid in todo:
+            sub = self.http.abstract(sid)
+            if sub and sub.get("rate"):
+                try:
+                    nr = float(sub["rate"])
+                    m = self.store.get_movie(sid)
+                    if m:
+                        if m.rating != nr:
+                            changed += 1
+                        m.rating = nr
+                        rc = sub.get("rating") or {}
+                        if isinstance(rc, dict):
+                            m.rating_count = rc.get("count")
+                        m.updated_at = now_str()
+                        self.store.upsert_movie(m)
+                except (ValueError, TypeError):
+                    pass
+        if due:
+            self.store.set_state("rating_last_time", now_str())
+        report.ratings_refreshed = len(todo)
+        report.ratings_changed = changed
+
+    # ---------------------------- 海报 ------------------------------------
+    def _poster_url(self, url: str) -> str:
+        url = re.sub(r"/[mls]_ratio_poster/", "/s_ratio_poster/", url)
+        return re.sub(r"\.(jpg|jpeg|png)(\?.*)?$", ".webp", url)
+
+    def sync_posters(self, report: SyncReport) -> None:
+        """只下载缺失海报（断点续传）。"""
+        tasks: Dict[str, str] = {}
+        for mov in self.store.all_movies():
+            if mov.subject_id and mov.cover_url and str(mov.cover_url).startswith("http"):
+                tasks[mov.subject_id] = mov.cover_url
+        todo = []
+        for sid, url in tasks.items():
+            fp = self.poster_dir / f"{sid}.webp"
+            if fp.exists() and fp.stat().st_size > 500:
+                continue
+            todo.append((sid, self._poster_url(url)))
+        if not todo:
+            return
+
+        def work(item: Tuple[str, str]) -> Tuple[str, bool]:
+            sid, url = item
+            data = self.http.poster_bytes(url)
+            if data and len(data) > 500:
+                try:
+                    (self.poster_dir / f"{sid}.webp").write_bytes(data)
+                    return sid, True
+                except OSError:
+                    return sid, False
+            return sid, False
+
+        with ThreadPoolExecutor(max_workers=max(1, self.poster_workers)) as ex:
+            futures = [ex.submit(work, item) for item in todo]
+            for fut in as_completed(futures):
+                try:
+                    _, ok = fut.result()
+                    report.posters_downloaded += int(ok)
+                except Exception:  # noqa: BLE001
+                    pass
+
+    def local_poster_paths(self) -> Dict[str, str]:
+        """返回 {subject_id: 本地海报文件名}，供渲染层生成 /posters/{sid}.webp。"""
+        prefix = str(self.cfg.section("storage").get("poster_url_prefix", "/posters/"))
+        return {
+            sid: prefix + sid + ".webp"
+            for sid in self.store.all_movie_sids()
+            if (self.poster_dir / f"{sid}.webp").exists()
+        }

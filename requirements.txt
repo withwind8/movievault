@@ -1,0 +1,2 @@
+# 运行时依赖：仅 PyYAML（配置解析）。Web/调度/DB/HTTP 全部使用 Python 标准库。
+PyYAML>=6.0,<7.0
