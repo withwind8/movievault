@@ -327,3 +327,21 @@ def test_notify_is_exempt_from_login_but_checks_token(player_server):
     finally:
         srv.shutdown()
         t.join(timeout=5)
+
+
+def test_login_page_works_with_lazy_renderer(player_server):
+    """生产 build_app 使用 LazyRenderer（无 page_title 属性），登录页必须仍能打开。"""
+    c, server, cfg, _ = player_server
+
+    class LazyLikeRenderer:
+        def render(self):
+            return ""
+
+        def data_json(self):
+            return "[]"
+
+    server.renderer = LazyLikeRenderer()
+    status, _, _, body = c.req("GET", "/login?next=/")
+    assert status == 200
+    assert b"__PAGE_TITLE__" not in body
+    assert str(cfg.section("server")["page_title"]).encode("utf-8") in body

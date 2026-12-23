@@ -89,6 +89,7 @@ class WebServer:
         self.host = str(srv.get("host", "0.0.0.0"))
         self.port = int(srv.get("port", 8080))
         self.api_token = str(srv.get("api_token", "") or "")
+        self.page_title = str(srv.get("page_title", "私人电影库"))
         self.poster_dir = Path(str(cfg.section("storage").get("poster_dir", "/data/posters")))
         self.auth = AuthManager(cfg)
         self.lib_paths = [str(p) for p in (cfg.section("library").get("paths", []) or [])]
@@ -181,7 +182,7 @@ class WebServer:
             raw = self.login_template_path.read_text(encoding="utf-8")
         except OSError:
             raw = DEFAULT_LOGIN_HTML
-        title = html_lib.escape(self.renderer.page_title)
+        title = html_lib.escape(self.page_title)
         return raw.replace("__PAGE_TITLE__", title).encode("utf-8")
 
     # ------------------------------ GET -----------------------------------
