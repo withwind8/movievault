@@ -81,3 +81,20 @@ def test_counts(store):
     assert c["local_movies"] == 1
     assert c["watched"] == 1
     assert c["both"] == 1
+
+
+def test_refresh_local_stats_and_file_mtime(store):
+    store.upsert_movie(sample_movie("1"))
+    store.upsert_local_file(LocalFile(path="a.mp4", subject_id="1", size=0, mtime=0))
+    store.upsert_local_file(LocalFile(path="b.mp4", subject_id="1", size=0, mtime=0))
+    store.refresh_local_stats([("a.mp4", 100, 1700000000.0), ("b.mp4", 200, 1700000100.0)])
+    rows = {r["subject_id"]: r for r in store.build_movies_view()}
+    assert rows["1"]["file_mtime"] == 1700000100.0
+    lf = store.all_local_files()[0]
+    assert (lf.size, lf.mtime) == (100, 1700000000.0)
+
+
+def test_year_in_original_title_is_sanitized(store):
+    store.upsert_movie(Movie(subject_id="1", title="千与千寻", original_title="2001", year=2001))
+    row = store.build_movies_view()[0]
+    assert row["original_title"] == ""

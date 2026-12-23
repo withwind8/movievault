@@ -1,5 +1,8 @@
 # MovieVault · 个人电影库服务
 
+[![CI & Docker Image](https://github.com/withwind8/movievault/actions/workflows/ci.yml/badge.svg)](https://github.com/withwind8/movievault/actions/workflows/ci.yml)
+[![GHCR](https://img.shields.io/badge/ghcr.io-withwind8%2Fmovievault-blue)](https://github.com/withwind8/movievault/pkgs/container/movievault)
+
 一个轻量的自托管服务：自动扫描本地影片文件、同步豆瓣观影记录，生成并托管一个**美观、可多维筛选**的电影网页，并按配置的节奏**增量更新**。
 
 部署方式与平台无关：任意能运行 Docker 的机器（Linux 小主机、服务器、NAS 等）均可；也可直接用 Python 运行。
@@ -11,7 +14,8 @@
 - 📁 **本地影片扫描**：多目录、可配置扩展名与排除目录；自动解析文件名（中英片名 / 年份）。
 - 🎬 **豆瓣观影记录**：按账号 UID 拉取「已看」电影，含我的评分、观看日期、短评。
 - 🔖 **双标记**：每部片标记「已看 / 本地可看」，可组合筛选。
-- 🔍 **多维筛选**：评分、年代、国家、语言、类型、观看状态、片源；关键词搜索；多种排序。
+- 🔍 **多维筛选**：评分、年代、国家、语言、类型、观看状态、片源、文件夹（含子目录）；选项带数量并按数量降序，并列分类支持多选；关键词搜索；筛选与排序状态本地保存。
+- 🃏 **卡片信息清晰**：已看状态、我的星级、已看日期同行展示；滚动到底自动加载更多；排序可反复点击切换正/倒序，支持按本地文件时间排序。
 - 📱 **移动端友好**：筛选面板可折叠；向下滚动自动隐藏工具栏，留出浏览面积。
 - ⚙️ **高度可配置**：文件库路径、豆瓣账号、调度节奏、反爬参数、Web 端口、通知钩子全部可配；支持环境变量覆盖。
 - 🔄 **增量更新**：本地增删、已看增删改、豆瓣评分变化都能检测；无变化时几乎零网络请求。
@@ -38,17 +42,31 @@ python -m app serve
 # 打开 http://localhost:8080
 ```
 
-### 2. Docker 部署
+### 2. Docker 部署（首选：使用官方预构建镜像）
+
+CI 在每次推送后自动运行测试并构建推送镜像，推荐直接使用，无需在本机构建：
 
 ```bash
+# 首选镜像（GHCR，随每次提交自动更新）
+IMAGE=ghcr.io/withwind8/movievault:latest
+
 cp config.example.yaml config.yaml
 cp .env.example .env
-# 编辑 config.yaml（library.paths=/movies）与 .env（宿主机影片目录、数据目录）
-docker compose up -d --build
+# 编辑 config.yaml（library.paths=/movies、douban.user_id）与 .env（宿主机影片目录、数据目录）
+docker pull "$IMAGE"
+docker run -d --name movievault --restart unless-stopped \
+  -p 8080:8080 \
+  -e TZ=Asia/Shanghai \
+  -v "$(pwd)/config.yaml:/app/config.yaml:ro" \
+  -v "$(pwd)/data:/data" \
+  -v "/srv/movies:/movies:ro" \
+  "$IMAGE"
 # 打开 http://<主机IP>:8080
 ```
 
-详细步骤见 [`docs/DEPLOY.md`](docs/DEPLOY.md)（文末附 NAS 容器管理器的可选说明）。
+若偏好 Docker Compose，把 `docker-compose.yml` 中的 `build: .` 替换为 `image: ghcr.io/withwind8/movievault:latest`，再执行 `docker compose up -d`。若配置了 Docker Hub Secrets，镜像也会同步发布到 Docker Hub。
+
+**备选：本机构建源码** — `docker compose up -d --build`，详见 [`docs/DEPLOY.md`](docs/DEPLOY.md)（文末附 NAS 容器管理器的可选说明）。
 
 ---
 
@@ -113,14 +131,24 @@ MOVIEVAULT_LIBRARY_PATHS=/movies,/mnt/films
 
 ---
 
-## 测试
+## 测试与 CI/CD
+
+本地运行：
 
 ```bash
 python -m pip install -r requirements-dev.txt
-pytest
+pytest -q --cov=app --cov-report=term-missing
 ```
 
-详见 [`docs/TEST.md`](docs/TEST.md)。
+**最新测试结果**（Python 3.13 本地实测，CI 使用 Python 3.11）：
+
+| 项目 | 结果 |
+| --- | --- |
+| 通过情况 | **64 passed, 0 failed** |
+| 覆盖率 | **75%**（1470 语句 / 367 未覆盖，`pytest-cov` 统计） |
+| 网络依赖 | 全部 mock，无外网调用 |
+
+GitHub Actions（[`.github/workflows/ci.yml`](.github/workflows/ci.yml)）在每次 push / PR 时自动执行 pytest 并上传覆盖率报告（Artifact + Step Summary）；`master`/`main` 分支和 `v*` 标签通过后自动用 Buildx 构建并推送镜像到 **GHCR** `ghcr.io/withwind8/movievault`（标签含 `latest`、分支名、SHA、语义化版本）。若仓库配置了 Secrets `DOCKERHUB_USERNAME` 与 `DOCKERHUB_TOKEN`，会同时推送到 Docker Hub。详见 [`docs/TEST.md`](docs/TEST.md) 与 [`docs/BUILD.md`](docs/BUILD.md)。
 
 ---
 

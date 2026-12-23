@@ -8,14 +8,23 @@ MovieVault 是一个标准的 Docker 服务，可部署在任意支持 Docker �
 2. 豆瓣账号数字 UID（个人主页 URL 里 `/people/YOUR_DOUBAN_UID/` 的数字）。
 3. 已安装 Docker（20.10+）与 Docker Compose（v2 的 `docker compose` 或独立 `docker-compose`）。
 
-## 二、配置
+## 二、首选：使用 CI 预构建镜像（推荐）
 
-把项目目录放到宿主机，例如 `/opt/movievault`：
+无需克隆源码或本机编译，直接拉取 GitHub Actions 自动构建并推送的镜像：
+
+| 镜像 | 说明 |
+| --- | --- |
+| `ghcr.io/withwind8/movievault:latest` | **首选**，master 分支每次测试通过后自动更新 |
+| `ghcr.io/withwind8/movievault:sha-<commit>` | 固定到某次提交，便于回滚 |
+| `ghcr.io/withwind8/movievault:v1.0.0` | 按 Git tag 发布的版本 |
+| `<DOCKERHUB_USER>/movievault:latest` | 可选，仓库配置了 Docker Hub Secrets 时同步推送 |
+
+准备一个目录（如 `/opt/movievault`）存放配置和数据：
 
 ```bash
-cd movievault
-cp config.example.yaml config.yaml
-cp .env.example .env
+mkdir -p /opt/movievault/data && cd /opt/movievault
+curl -fsSLO https://raw.githubusercontent.com/withwind8/movievault/master/config.example.yaml
+mv config.example.yaml config.yaml
 ```
 
 编辑 `config.yaml`：
@@ -30,20 +39,32 @@ server:
   api_token: "一个随机字符串"   # 保护 POST /api/sync（强烈建议设置）
 ```
 
-编辑 `.env`：
+启动（把 `/srv/movies` 改成宿主机上的真实电影目录）：
 
-```env
-MOVIELIB_HOST_PORT=8080
-MOVIELIB_CONFIG=./config.yaml
-MOVIELIB_DATA=./data
-MOVIELIB_MEDIA=/srv/movies     # 宿主机上的电影目录（改成你的真实路径）
+```bash
+docker pull ghcr.io/withwind8/movievault:latest
+docker run -d --name movievault --restart unless-stopped \
+  -p 8080:8080 \
+  -e TZ=Asia/Shanghai \
+  -v "$(pwd)/config.yaml:/app/config.yaml:ro" \
+  -v "$(pwd)/data:/data" \
+  -v "/srv/movies:/movies:ro" \
+  ghcr.io/withwind8/movievault:latest
+
+docker logs -f movievault
 ```
+
+若使用 Compose，把 `docker-compose.yml` 中的 `build: .` 改为 `image: ghcr.io/withwind8/movievault:latest`，其余配置不变，执行 `docker compose up -d`。
 
 > 权限提示：容器以 root 读取挂载目录；若出现读不到文件，确认宿主机上该目录对 Docker 可读。
 
-## 三、启动
+### 备选：自行构建源码
 
 ```bash
+git clone https://github.com/withwind8/movievault.git && cd movievault
+cp config.example.yaml config.yaml
+cp .env.example .env
+# 编辑 config.yaml（library.paths=/movies）与 .env（MOVIELIB_MEDIA=/srv/movies）
 docker compose up -d --build
 docker compose logs -f movievault
 ```
@@ -70,7 +91,19 @@ scheduler:
   interval_hours: 6      # mode=interval 时生效
 ```
 
-改完重启容器生效：`docker compose restart movievault`。
+改完重启容器生效：`docker compose restart movievault`（用 `docker run` 启动的则执行 `docker restart movievault`）。
+
+**升级到最新镜像**（数据卷 `/data` 与 `config.yaml` 保持不变）：
+
+```bash
+# Compose 方式
+docker compose pull && docker compose up -d
+
+# docker run 方式
+docker pull ghcr.io/withwind8/movievault:latest
+docker rm -f movievault
+# 再按第二节的 docker run 命令重新创建容器
+```
 
 也可手动触发（需 token）：
 

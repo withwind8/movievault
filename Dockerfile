@@ -5,10 +5,13 @@
 # =============================================================================
 FROM python:3.11-slim AS builder
 
+# 国内网络可用默认清华源；CI 或海外环境可覆盖为 https://pypi.org/simple
+ARG PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
+
 WORKDIR /build
 COPY requirements.txt .
 RUN pip install --no-cache-dir --prefix=/install -r requirements.txt \
-    --index-url https://pypi.tuna.tsinghua.edu.cn/simple \
+    --index-url "$PIP_INDEX_URL" \
     --timeout 60 --retries 5
 
 # -----------------------------------------------------------------------------

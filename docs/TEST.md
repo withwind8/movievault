@@ -10,6 +10,33 @@ pytest --cov=app --cov-report=term-missing   # 覆盖率
 pytest tests/test_db.py -v   # 单个文件
 ```
 
+## 最新测试结果（2026-12-23）
+
+| 项目 | 结果 |
+| --- | --- |
+| 测试总数 | 64 passed, 0 failed |
+| 覆盖率 | **75%**（1470 语句 / 367 未覆盖） |
+| 执行环境 | Python 3.13 本地实测；CI 使用 Python 3.11 |
+| 命令 | `pytest -q --cov=app --cov-report=term-missing` |
+
+按模块覆盖率：
+
+| 模块 | 覆盖率 |
+| --- | --- |
+| `app/renderer.py` | 98% |
+| `app/db.py` | 95% |
+| `app/scanner.py` | 95% |
+| `app/models.py` | 94% |
+| `app/matcher.py` | 92% |
+| `app/config.py` | 89% |
+| `app/sync.py` | 85% |
+| `app/http_client.py` | 78% |
+| `app/douban_service.py` | 76% |
+| `app/server.py` | 65% |
+| `app/__main__.py` / `app/scheduler.py` | 0%（CLI 入口与守护线程，通过真实容器端到端验证） |
+
+每次 push / PR 由 `.github/workflows/ci.yml` 自动执行上述命令，覆盖率报告以 Artifact 和 Step Summary 形式保留。
+
 ## 测试哲学
 
 **所有网络访问都被 mock**，测试不依赖豆瓣、不需要真实账号、不会因为限流而失败。核心手段：

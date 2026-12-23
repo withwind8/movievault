@@ -117,6 +117,9 @@ class SyncEngine:
                 lf = current[path]
                 self.douban.match_local(lf, report)
                 self.store.upsert_local_file(lf)
+            # 已存在文件也刷新 size/mtime（供「本地文件时间」排序使用），不重复走豆瓣匹配
+            unchanged = sorted(set(current) - set(added))
+            self.store.refresh_local_stats([(p, current[p].size, current[p].mtime) for p in unchanged])
 
             # 2) 豆瓣已看 + 评分（增量）
             self.douban.sync_watched(report, force=force)

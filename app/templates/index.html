@@ -40,7 +40,7 @@
   .stat.green b{color:var(--green)} .stat.blue b{color:var(--blue)}
 
   .toolbar{
-    position:sticky;top:0;z-index:20;background:rgba(14,16,20,.86);backdrop-filter:blur(14px);
+    position:sticky;top:0;z-index:20;background:rgba(14,16,20,.9);backdrop-filter:blur(14px);
     border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:14px 0;margin-bottom:8px;
     transition:transform .22s ease;
   }
@@ -68,19 +68,50 @@
     font-size:10px;font-weight:700;align-items:center;justify-content:center;padding:0 4px;line-height:1;
   }
   .filter-count.show{display:inline-flex}
-  .filters{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}
-  select{
-    appearance:none;background:var(--card);color:var(--text);border:1px solid var(--line);
-    border-radius:9px;padding:9px 34px 9px 13px;font-size:13px;cursor:pointer;outline:none;
-    background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%239aa2b1' stroke-width='2.5'><path d='M6 9l6 6 6-6'/></svg>");
-    background-repeat:no-repeat;background-position:right 11px center;transition:.2s;min-width:112px;
+  .filters{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px;align-items:flex-start}
+
+  /* 自定义下拉：支持单选与多选（选项集合互不包含时自动开启多选） */
+  .fselect{position:relative;min-width:122px}
+  .fselect-btn{
+    width:100%;height:38px;display:flex;align-items:center;justify-content:space-between;gap:8px;
+    background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:9px;
+    padding:0 12px;font-size:13px;cursor:pointer;outline:none;transition:.2s;white-space:nowrap;
+    text-align:left;
   }
-  select:hover{border-color:#3a4150}
-  select:focus{border-color:var(--accent)}
-  select.hl{border-color:rgba(232,179,57,.55);color:var(--accent)}
+  .fselect-btn span{overflow:hidden;text-overflow:ellipsis}
+  .fselect-btn::after{
+    content:"";flex:none;width:7px;height:7px;border-right:2px solid var(--muted);border-bottom:2px solid var(--muted);
+    transform:rotate(45deg) translateY(-2px);transition:transform .2s;
+  }
+  .fselect.open .fselect-btn::after{transform:rotate(225deg) translateY(-2px)}
+  .fselect-btn:hover{border-color:#3a4150}
+  .fselect.open .fselect-btn,.fselect.hl .fselect-btn{border-color:rgba(232,179,57,.55)}
+  .fselect.hl .fselect-btn{color:var(--accent)}
+  .fselect-menu{
+    display:none;position:absolute;top:calc(100% + 5px);left:0;min-width:210px;max-width:320px;
+    max-height:290px;overflow-y:auto;background:#20242e;border:1px solid #3a4150;border-radius:10px;
+    box-shadow:var(--shadow);z-index:40;padding:6px;
+  }
+  .fselect.open .fselect-menu{display:block}
+  .fselect-tools{display:flex;justify-content:space-between;align-items:center;padding:2px 4px 6px;border-bottom:1px solid var(--line);margin-bottom:4px}
+  .fselect-tools button{
+    background:none;border:none;color:var(--muted);font-size:11px;cursor:pointer;padding:2px 4px;
+  }
+  .fselect-tools button:hover{color:var(--accent)}
+  .fselect-tools .hint{font-size:10px;color:#6b7280}
+  .fopt{
+    display:flex;align-items:center;gap:8px;padding:7px 8px;border-radius:6px;
+    cursor:pointer;font-size:12.5px;color:var(--text);background:none;border:none;width:100%;text-align:left;
+  }
+  .fopt:hover{background:var(--bg2)}
+  .fopt.selected{color:var(--accent);background:rgba(232,179,57,.08)}
+  .fopt input{accent-color:var(--accent);flex:none;width:14px;height:14px;cursor:pointer}
+  .fopt .label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .fopt .cnt{color:var(--muted);font-size:11px;font-variant-numeric:tabular-nums;flex:none}
+
   .chip{
     background:rgba(232,179,57,.14);color:var(--accent);border:1px solid rgba(232,179,57,.3);
-    border-radius:8px;padding:8px 12px;font-size:13px;cursor:pointer;display:none;align-items:center;gap:6px;
+    border-radius:8px;padding:8px 12px;font-size:13px;cursor:pointer;display:none;align-items:center;gap:6px;height:38px;
   }
   .chip.show{display:inline-flex}
   .chip:hover{background:rgba(232,179,57,.22)}
@@ -88,16 +119,18 @@
   .result-info{color:var(--muted);font-size:13px}
   .result-info b{color:var(--text)}
   .sorts{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+  .sort-label{font-size:12px;color:var(--muted);margin-right:4px}
   .sort-btn{
-    background:none;border:1px solid transparent;color:var(--muted);padding:6px 12px;border-radius:8px;
-    font-size:13px;cursor:pointer;transition:.2s;
+    background:none;border:1px solid transparent;color:var(--muted);padding:6px 11px;border-radius:8px;
+    font-size:13px;cursor:pointer;transition:.2s;white-space:nowrap;
   }
   .sort-btn:hover{color:var(--text);background:var(--card)}
   .sort-btn.active{color:var(--accent);background:rgba(232,179,57,.1);border-color:rgba(232,179,57,.25)}
+  .sort-btn .arrow{font-size:11px;margin-left:2px;opacity:.85}
 
   .grid{
-    display:grid;grid-template-columns:repeat(auto-fill,minmax(168px,1fr));gap:20px;
-    padding:22px 0 60px;
+    display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:18px;
+    padding:22px 0 20px;
   }
   .card{
     background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden;cursor:pointer;
@@ -125,37 +158,38 @@
     font-size:10px;font-weight:700;padding:3px 7px;border-radius:6px;line-height:1.45;letter-spacing:.3px;
     backdrop-filter:blur(6px);white-space:nowrap;box-shadow:0 2px 6px rgba(0,0,0,.25);
   }
-  .badge.watch{background:rgba(63,178,127,.94);color:#052318}
   .badge.local{background:rgba(74,159,224,.94);color:#031a2e}
-  .info{padding:12px 13px 14px;flex:1;display:flex;flex-direction:column}
+  .info{padding:10px 11px 11px;flex:1;display:flex;flex-direction:column}
   .title{font-size:14px;font-weight:650;line-height:1.35;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;min-height:38px}
-  .orig{font-size:11px;color:var(--muted);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .meta{font-size:12px;color:var(--muted);margin-top:9px;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+  .orig{font-size:11px;color:var(--muted);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .meta{font-size:12px;color:var(--muted);margin-top:8px;display:flex;align-items:center;gap:5px;flex-wrap:wrap}
   .meta .year{color:#b9c0cd}
-  .tag{background:var(--bg2);border:1px solid var(--line);color:#aab2c0;font-size:10px;padding:2px 7px;border-radius:5px}
-  /* 已看状态、我的评价、已看时间合并展示，移动端同样直接可见 */
+  .tag{background:var(--bg2);border:1px solid var(--line);color:#aab2c0;font-size:10px;padding:2px 6px;border-radius:5px}
+  /* 已看状态 + 我的星级 + 已看日期：强制同一行，不换行 */
   .mine-box{
-    margin-top:9px;padding:6px 9px;border-radius:8px;
+    margin-top:8px;padding:5px 8px;border-radius:8px;
     background:rgba(63,178,127,.09);border:1px solid rgba(63,178,127,.24);
-    font-size:11px;display:flex;flex-wrap:wrap;align-items:center;gap:3px 8px;line-height:1.5;
+    font-size:10px;display:flex;flex-wrap:nowrap;align-items:center;gap:2px 6px;line-height:1.5;
+    white-space:nowrap;overflow:hidden;
   }
-  .mine-box .mine-tag{color:var(--green);font-weight:700}
-  .mine-box .mine-stars{color:var(--accent);letter-spacing:1px;white-space:nowrap}
-  .mine-box .mine-date{color:#b9c0cd;white-space:nowrap;margin-left:auto}
+  .mine-box .mine-tag{color:var(--green);font-weight:700;flex:none}
+  .mine-box .mine-stars{color:var(--accent);letter-spacing:.5px;flex:none}
+  .mine-box .mine-date{color:#b9c0cd;margin-left:auto;flex:none;font-variant-numeric:tabular-nums}
   .mine-comment{
     margin-top:5px;font-size:11px;color:var(--muted);line-height:1.45;
     display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;
   }
-  .genres{margin-top:8px;font-size:11px;color:#7c8698;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .genres{margin-top:auto;padding-top:8px;font-size:11px;color:#7c8698;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 
   .empty{grid-column:1/-1;text-align:center;padding:80px 20px;color:var(--muted)}
   .empty .big{font-size:44px;margin-bottom:12px;opacity:.5}
   .more-wrap{text-align:center;padding:0 0 60px}
   .more{
-    background:var(--card);border:1px solid var(--line);color:var(--text);border-radius:10px;
-    padding:12px 32px;font-size:14px;cursor:pointer;transition:.2s;
+    background:var(--card);border:1px solid var(--line);color:var(--muted);border-radius:10px;
+    padding:10px 26px;font-size:13px;cursor:pointer;transition:.2s;
   }
   .more:hover{border-color:var(--accent);color:var(--accent)}
+  #sentinel{height:1px}
 
   footer{border-top:1px solid var(--line);padding:26px 0 40px;color:#5f6774;font-size:12px;text-align:center}
 
@@ -174,11 +208,14 @@
     .search{height:40px;padding:0 11px}
     .search input{font-size:16px} /* 避免 iOS 聚焦输入框时自动放大页面 */
     .filter-toggle{display:inline-flex;height:40px}
-    .filters{display:none;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px;max-height:68vh;overflow-y:auto}
+    .filters{display:none;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px;max-height:70vh;overflow-y:auto}
     .filters.open{display:grid}
-    .filters select{width:100%;min-width:0;font-size:13px;padding:8px 30px 8px 10px;text-overflow:ellipsis}
-    .mine-box{font-size:10px;padding:5px 7px;gap:2px 6px}
-    .mine-box .mine-date{margin-left:0}
+    .fselect{min-width:0}
+    .fselect-btn{height:36px;font-size:12.5px;padding:0 10px}
+    /* 移动端下拉就地展开，避免被筛选抽屉的滚动容器裁切 */
+    .fselect.open .fselect-menu{position:static;min-width:0;max-width:none;max-height:34vh;box-shadow:none;margin-top:4px}
+    .mine-box{font-size:9px;padding:4px 6px;gap:1px 3px}
+    .mine-box .mine-stars{letter-spacing:0}
     .mine-comment{font-size:10px}
     .filters .chip{grid-column:1/-1;justify-content:center;display:none}
     .filters .chip.show{display:flex}
@@ -186,8 +223,10 @@
     .result-info{font-size:12px}
     .sorts{overflow-x:auto;flex-wrap:nowrap;padding-bottom:2px;scrollbar-width:none;-webkit-overflow-scrolling:touch}
     .sorts::-webkit-scrollbar{display:none}
-    .sort-btn{white-space:nowrap;font-size:12px;padding:5px 10px}
-    .grid{grid-template-columns:repeat(auto-fill,minmax(132px,1fr));gap:12px;padding:14px 0 48px}
+    .sort-btn{white-space:nowrap;font-size:12px;padding:5px 9px}
+    .grid{grid-template-columns:repeat(auto-fill,minmax(156px,1fr));gap:10px;padding:14px 0 16px}
+    .info{padding:9px 9px 10px}
+    .title{font-size:13px;min-height:35px}
     footer{padding:20px 0 30px}
   }
 </style>
@@ -225,24 +264,18 @@
       </button>
     </div>
     <div class="filters" id="filterPanel">
-      <select id="fWatch"><option value="">全部观看状态</option><option value="yes">✓ 已看</option><option value="no">未看</option></select>
-      <select id="fLocal"><option value="">全部片源</option><option value="yes">本地可看</option><option value="no">仅豆瓣记录</option></select>
-      <select id="fRating"><option value="">全部评分</option><option value="9">9 分以上</option><option value="8">8 分以上</option><option value="7">7 分以上</option><option value="6">6 分以上</option><option value="0">暂无评分</option></select>
-      <select id="fDecade"><option value="">全部年代</option></select>
-      <select id="fCountry"><option value="">全部国家/地区</option></select>
-      <select id="fLang"><option value="">全部语言</option></select>
-      <select id="fGenre"><option value="">全部类型</option></select>
-      <select id="fFolder"><option value="">全部文件夹</option></select>
+      <div id="filterControls" style="display:contents"></div>
       <div class="chip" id="clearChip">✕ 清除筛选</div>
     </div>
     <div class="toolrow">
       <div class="result-info" id="resultInfo">共 <b>0</b> 部影片</div>
-      <div class="sorts">
-        <span style="font-size:12px;color:var(--muted);margin-right:4px">排序</span>
-        <button class="sort-btn active" data-sort="rating">评分</button>
-        <button class="sort-btn" data-sort="year">年代</button>
-        <button class="sort-btn" data-sort="title">片名</button>
-        <button class="sort-btn" data-sort="watched">最近看过</button>
+      <div class="sorts" id="sorts">
+        <span class="sort-label">排序</span>
+        <button class="sort-btn" type="button" data-sort="rating">评分</button>
+        <button class="sort-btn" type="button" data-sort="year">年代</button>
+        <button class="sort-btn" type="button" data-sort="title">片名</button>
+        <button class="sort-btn" type="button" data-sort="watched">最近看过</button>
+        <button class="sort-btn" type="button" data-sort="mtime">本地时间</button>
       </div>
     </div>
   </div>
@@ -250,6 +283,7 @@
 
 <div class="wrap">
   <div class="grid" id="grid"></div>
+  <div id="sentinel"></div>
   <div class="more-wrap"><button class="more" id="moreBtn" style="display:none">加载更多</button></div>
 </div>
 
@@ -257,6 +291,7 @@
 
 <script>
 const MOVIES = __MOVIES_JSON__;
+const STORE_KEY = 'movievault_ui_state_v1';
 const $ = s => document.querySelector(s);
 const grid = $('#grid');
 const filterPanel = $('#filterPanel');
@@ -264,7 +299,7 @@ const filterToggle = $('#filterToggle');
 const toolbar = $('#toolbar');
 const esc = s => String(s==null?'':s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const FILTER_KEYS = ['watch','local','rating','decade','country','lang','genre','folder'];
-let state = { q:'', watch:'', local:'', rating:'', decade:'', country:'', lang:'', genre:'', folder:'', sort:'rating', shown:60 };
+const SORTS = ['rating','year','title','watched','mtime'];
 
 const FILTERS = [
   { id:'fWatch', key:'watch', label:'全部观看状态',
@@ -280,6 +315,36 @@ const FILTERS = [
   { id:'fFolder', key:'folder', label:'全部文件夹', dynamic:'folders' },
 ];
 
+let state = Object.assign(
+  { q:'', watch:'', local:'', rating:'', decade:'', country:'', lang:'', genre:'', folder:'',
+    sort:'rating', sortDir:'desc', shown:60 },
+  loadState()
+);
+let totalMatched = 0;
+
+function loadState(){
+  try{
+    const raw = JSON.parse(localStorage.getItem(STORE_KEY) || '{}');
+    const out = {};
+    if(typeof raw.q === 'string') out.q = raw.q;
+    for(const def of FILTERS){
+      const v = raw[def.key];
+      if(Array.isArray(v)) out[def.key] = v.filter(x=>typeof x==='string');
+      else if(typeof v === 'string') out[def.key] = v;
+    }
+    if(SORTS.includes(raw.sort)) out.sort = raw.sort;
+    if(raw.sortDir === 'asc' || raw.sortDir === 'desc') out.sortDir = raw.sortDir;
+    return out;
+  }catch(e){ return {}; }
+}
+function saveState(){
+  try{
+    const o = { q:state.q, sort:state.sort, sortDir:state.sortDir };
+    FILTERS.forEach(d=>o[d.key]=state[d.key]);
+    localStorage.setItem(STORE_KEY, JSON.stringify(o));
+  }catch(e){ /* 隐私模式下忽略 */ }
+}
+
 function scoreColor(v){ if(v==null) return 'var(--muted)'; if(v>=8.5) return 'var(--green)'; if(v>=7.5) return 'var(--accent)'; if(v>=6.5) return 'var(--blue)'; if(v>=5.5) return 'var(--orange)'; return 'var(--gray)'; }
 
 function uniqueVals(key){
@@ -287,7 +352,6 @@ function uniqueVals(key){
   MOVIES.forEach(m => (m[key]||[]).forEach(v => v && set.add(v)));
   return [...set];
 }
-// 文件夹匹配：选父目录时包含其所有子目录；__root__ 表示根目录下的文件
 function folderMatch(m, value){
   const fs = m.folders || (m.folder ? [m.folder] : []);
   if(value === '__root__') return fs.includes('');
@@ -306,20 +370,22 @@ function optionMatch(m, key, value){
   }
   return true;
 }
-// skipKey 用于计算某个筛选器的分面计数：只按其他筛选条件过滤
 function match(m, skipKey){
   if(state.q){
     const q=state.q.toLowerCase();
     const hay=[m.title,m.original_title,m.query_cn,m.query_en].map(x=>(x||'').toLowerCase());
     if(!hay.some(x=>x.includes(q))) return false;
   }
-  for(const key of FILTER_KEYS){
-    if(key===skipKey || !state[key]) continue;
-    if(!optionMatch(m, key, state[key])) return false;
+  for(const def of FILTERS){
+    if(def.key === skipKey) continue;
+    const v = state[def.key];
+    if(Array.isArray(v)){
+      if(v.length && !v.some(x=>optionMatch(m, def.key, x))) return false;
+    } else if(v && !optionMatch(m, def.key, v)) return false;
   }
   return true;
 }
-// 按层级构建文件夹选项：同级按影片数降序，父目录始终排在子目录前
+// 根目录也参与同级数量排序；父目录始终排在子目录前
 function folderOptions(){
   const paths = new Set();
   MOVIES.forEach(m => (m.folders||[]).forEach(f => {
@@ -347,25 +413,19 @@ function folderOptions(){
     }
   }
   const sortSiblings = keys => keys.sort((a,b)=>countOf(b)-countOf(a)||nodes.get(a).label.localeCompare(nodes.get(b).label,'zh'));
-  const out = [];
   const roots = sortSiblings([...nodes.values()].filter(n=>n.depth===0).map(n=>n.key));
-  if(paths.has('__root__')) roots.unshift('__root__');
-  // 根目录也参与同级排序（按数量）
   if(paths.has('__root__')){
-    const rootCount = countOf('__root__');
-    const before = roots.slice(1).filter(k=>countOf(k)>rootCount);
-    const after = roots.slice(1).filter(k=>countOf(k)<=rootCount);
-    roots.length = 0;
-    roots.push(...before, '__root__', ...after);
+    const c = countOf('__root__');
+    const before = roots.filter(k=>countOf(k)>c);
+    const after = roots.filter(k=>countOf(k)<=c);
+    roots.length = 0; roots.push(...before, '__root__', ...after);
   }
+  const out = [];
   const walk = key => {
-    if(key === '__root__'){
-      out.push({value:'__root__', text:'📁 根目录', count:countOf('__root__')});
-      return;
-    }
+    if(key === '__root__'){ out.push({value:key, text:'📁 根目录'}); return; }
     const node = nodes.get(key);
-    const pad = node.depth>1 ? '　'.repeat(node.depth-1)+'└ ' : (node.depth===1?'├ ':'');
-    out.push({value:key, text:pad+node.label, count:countOf(key)});
+    const pad = node.depth>1 ? '　'.repeat(node.depth-1)+'└ ' : '├ ';
+    out.push({value:key, text:pad+node.label});
     sortSiblings(node.children).forEach(walk);
   };
   roots.forEach(walk);
@@ -380,16 +440,67 @@ function collectOptions(def){
   if(def.dynamic === 'folders') return folderOptions();
   return uniqueVals(def.dynamic).map(v=>({value:v, text:v}));
 }
-function updateFilterOptions(){
+// 选项 >= 2 且不是结构性包含（评分阈值 9+⊂8+⊂...、文件夹父子目录包含）时允许多选（OR 关系）
+// 注意：国家/类型等标签在小样本下可能出现偶然子集，但它们本身是并列分类，仍应支持多选
+function initMultiMode(){
+  for(const def of FILTERS){
+    const opts = collectOptions(def);
+    const nested = def.key==='rating' || def.dynamic==='folders';
+    def.multi = opts.length >= 2 && !nested;
+    def.opts = opts;
+  }
+}
+function initFilterControls(){
+  const wrap = $('#filterControls');
+  for(const def of FILTERS){
+    const box = document.createElement('div');
+    box.className = 'fselect';
+    box.id = def.id;
+    box.dataset.key = def.key;
+    box.innerHTML = `<button type="button" class="fselect-btn"><span></span></button><div class="fselect-menu"></div>`;
+    wrap.appendChild(box);
+    def.el = box;
+    def.btn = box.querySelector('.fselect-btn span');
+    def.menu = box.querySelector('.fselect-menu');
+    box.querySelector('.fselect-btn').addEventListener('click', e => {
+      e.stopPropagation();
+      const wasOpen = box.classList.contains('open');
+      closeAllMenus();
+      if(!wasOpen) box.classList.add('open');
+    });
+    def.menu.addEventListener('click', e => e.stopPropagation());
+  }
+}
+function closeAllMenus(){
+  FILTERS.forEach(d=>d.el.classList.remove('open'));
+}
+function selectedList(def){
+  const v = state[def.key];
+  return Array.isArray(v) ? v.filter(Boolean) : (v ? [v] : []);
+}
+function updateFilters(){
   for(const def of FILTERS){
     const base = MOVIES.filter(m=>match(m, def.key));
-    const opts = collectOptions(def).map(o=>({...o, count:base.filter(m=>optionMatch(m,def.key,o.value)).length}));
+    const opts = def.opts.map(o=>({...o, count:base.filter(m=>optionMatch(m,def.key,o.value)).length}));
     if(def.dynamic !== 'folders') opts.sort((a,b)=>b.count-a.count || a.text.localeCompare(b.text,'zh'));
-    const sel = $('#'+def.id);
-    sel.innerHTML = `<option value="">${esc(def.label)} (${base.length})</option>` +
-      opts.map(o=>`<option value="${esc(o.value)}">${esc(o.text)} (${o.count})</option>`).join('');
-    sel.value = state[def.key];
-    sel.classList.toggle('hl', !!state[def.key]);
+    const sel = selectedList(def);
+    const tool = def.multi
+      ? `<div class="fselect-tools"><span class="hint">可多选</span><button type="button" data-act="clear">清空</button></div>` : '';
+    const items = opts.map(o=>{
+      const on = sel.includes(String(o.value));
+      if(def.multi){
+        return `<label class="fopt ${on?'selected':''}"><input type="checkbox" value="${esc(o.value)}" ${on?'checked':''}><span class="label">${esc(o.text)}</span><em class="cnt">${o.count}</em></label>`;
+      }
+      return `<button type="button" class="fopt ${on?'selected':''}" data-value="${esc(o.value)}"><span class="label">${esc(o.text)}</span><em class="cnt">${o.count}</em></button>`;
+    }).join('');
+    def.menu.innerHTML = tool + items;
+    // 按钮摘要
+    if(!sel.length) def.btn.textContent = `${def.label} (${base.length})`;
+    else if(!def.multi){
+      const o = opts.find(x=>String(x.value)===String(sel[0]));
+      def.btn.textContent = `${o ? o.text : sel[0]} (${o ? o.count : 0})`;
+    } else def.btn.textContent = `${def.label} · 已选${sel.length}`;
+    def.el.classList.toggle('hl', !!sel.length);
   }
 }
 function initStats(){
@@ -405,11 +516,15 @@ function initStats(){
 }
 function sortList(list){
   const s=state.sort;
+  const dir=state.sortDir==='desc'?-1:1;
   return list.sort((a,b)=>{
-    if(s==='rating') return (b.rating??-1)-(a.rating??-1) || (b.rating_count||0)-(a.rating_count||0);
-    if(s==='year') return (b.year||0)-(a.year||0) || (b.rating??-1)-(a.rating??-1);
-    if(s==='watched') return (b.my_date||'').localeCompare(a.my_date||'') || (b.rating??-1)-(a.rating??-1);
-    return (a.title||'').localeCompare(b.title||'','zh');
+    let cmp=0;
+    if(s==='rating') cmp=(a.rating??-1)-(b.rating??-1) || (a.rating_count||0)-(b.rating_count||0);
+    else if(s==='year') cmp=(a.year||0)-(b.year||0) || (a.rating??-1)-(b.rating??-1);
+    else if(s==='watched') cmp=(a.my_date||'').localeCompare(b.my_date||'') || (a.rating??-1)-(b.rating??-1);
+    else if(s==='mtime') cmp=(a.file_mtime||0)-(b.file_mtime||0) || (a.rating??-1)-(b.rating??-1);
+    else cmp=(a.title||'').localeCompare(b.title||'','zh');
+    return dir*cmp || (a.title||'').localeCompare(b.title||'','zh');
   });
 }
 function cardHTML(m){
@@ -422,9 +537,11 @@ function cardHTML(m){
   const genres=(m.genres||[]).slice(0,3).map(g=>`<span class="tag">${esc(g)}</span>`).join('');
   const country=(m.countries||[])[0]||'';
   const lang=(m.languages||[])[0]||'';
-  const orig=m.original_title?`<div class="orig">${esc(m.original_title)}</div>`:'';
   const dir=m.directors&&m.directors.length?` · ${esc(m.directors[0])}`:'';
-  // 已看状态 + 我的评分 + 已看日期合并为一块，直接显示（不依赖悬停）
+  // 部分历史数据把年份写进 original_title，会导致同一年份显示两次，这里再兜底过滤
+  const origRaw=(m.original_title||'').trim();
+  const showOrig=origRaw && origRaw !== String(m.year||'') && !/^(19|20)\d{2}$/.test(origRaw);
+  const orig=showOrig?`<div class="orig">${esc(origRaw)}</div>`:'';
   const myStars=m.my_rating?`<span class="mine-stars">${'★'.repeat(m.my_rating)}${'☆'.repeat(Math.max(0,5-m.my_rating))}</span>`:'';
   const myDate=m.my_date?`<span class="mine-date">${esc(m.my_date)}</span>`:'';
   const mineBox=m.watched?`<div class="mine-box"><span class="mine-tag">✓ 已看</span>${myStars}${myDate}</div>`:'';
@@ -442,38 +559,91 @@ function cardHTML(m){
     </div>
   </a>`;
 }
+function updateSortButtons(){
+  document.querySelectorAll('.sort-btn').forEach(b=>{
+    const on = b.dataset.sort === state.sort;
+    b.classList.toggle('active', on);
+    const baseText = b.getAttribute('data-label') || b.textContent.replace(/[ ↑↓]$/,'').trim();
+    b.setAttribute('data-label', baseText);
+    b.innerHTML = esc(baseText) + (on ? `<span class="arrow">${state.sortDir==='desc'?'↓':'↑'}</span>` : '');
+  });
+}
 function render(reset=true){
   if(reset) state.shown=60;
-  updateFilterOptions();
+  saveState();
+  updateFilters();
+  updateSortButtons();
   const list=sortList(MOVIES.filter(m=>match(m)));
+  totalMatched = list.length;
   $('#resultInfo').innerHTML=`找到 <b>${list.length}</b> 部影片`;
   const slice=list.slice(0,state.shown);
   grid.innerHTML=slice.length?slice.map(cardHTML).join(''):`<div class="empty"><div class="big">🎞️</div><div>没有符合条件的影片，试试调整筛选条件</div></div>`;
-  $('#moreBtn').style.display=list.length>state.shown?'block':'none';
-  const anyFilter=state.q||FILTER_KEYS.some(k=>state[k]);
+  $('#moreBtn').style.display=list.length>state.shown?'inline-block':'none';
+  const anyFilter=state.q||FILTER_KEYS.some(k=>selectedList(FILTERS.find(d=>d.key===k)).length);
   $('#clearChip').classList.toggle('show',!!anyFilter);
-  const activeCount=FILTER_KEYS.filter(k=>state[k]).length;
+  const activeCount=FILTER_KEYS.reduce((n,k)=>n+selectedList(FILTERS.find(d=>d.key===k)).length,0);
   const badge=$('#filterCount');
   badge.textContent=activeCount;
   badge.classList.toggle('show',activeCount>0);
+}
+function loadMore(){
+  if(state.shown >= totalMatched) return;
+  state.shown += 60;
+  render(false);
 }
 function closeFilterPanel(){
   filterPanel.classList.remove('open');
   filterToggle.classList.remove('active');
   filterToggle.setAttribute('aria-expanded','false');
+  closeAllMenus();
 }
 function bind(){
   let t; $('#q').addEventListener('input',e=>{clearTimeout(t);t=setTimeout(()=>{state.q=e.target.value.trim();render();},200);});
-  FILTERS.forEach(def=>$('#'+def.id).addEventListener('change',e=>{state[def.key]=e.target.value;render();}));
+  $('#q').value = state.q || '';
+  for(const def of FILTERS){
+    def.menu.addEventListener('click', e=>{
+      const act = e.target.getAttribute('data-act');
+      if(act === 'clear'){ state[def.key] = def.multi ? [] : ''; render(); return; }
+      const single = e.target.closest('.fopt[data-value]');
+      if(single){
+        state[def.key] = single.dataset.value;
+        closeAllMenus(); render();
+        return;
+      }
+      const cb = e.target.closest('input[type="checkbox"]');
+      if(cb){
+        const sel = selectedList(def).slice();
+        const idx = sel.indexOf(cb.value);
+        if(cb.checked && idx<0) sel.push(cb.value);
+        if(!cb.checked && idx>=0) sel.splice(idx,1);
+        state[def.key] = sel;
+        render();
+      }
+    });
+  }
+  document.addEventListener('click', closeAllMenus);
   document.querySelectorAll('.sort-btn').forEach(b=>b.addEventListener('click',()=>{
-    document.querySelectorAll('.sort-btn').forEach(x=>x.classList.remove('active'));
-    b.classList.add('active'); state.sort=b.dataset.sort; render();
+    const s=b.dataset.sort;
+    if(state.sort===s) state.sortDir = state.sortDir==='desc'?'asc':'desc';
+    else { state.sort=s; state.sortDir = (s==='title'?'asc':'desc'); }
+    render(true);
   }));
   $('#clearChip').addEventListener('click',()=>{
-    state.q=''; FILTER_KEYS.forEach(k=>state[k]='');
+    state.q=''; FILTER_KEYS.forEach(k=>state[k]=FILTERS.find(d=>d.key===k).multi?[]:'');
     $('#q').value=''; render();
   });
-  $('#moreBtn').addEventListener('click',()=>{state.shown+=60;render(false);});
+  $('#moreBtn').addEventListener('click', loadMore);
+  // 滚动到底部自动加载更多
+  if('IntersectionObserver' in window){
+    const io = new IntersectionObserver(entries=>{
+      if(entries.some(e=>e.isIntersecting)) loadMore();
+    }, {rootMargin:'400px'});
+    io.observe($('#sentinel'));
+  } else {
+    window.addEventListener('scroll',()=>{
+      if(window.innerHeight + window.scrollY >= document.body.scrollHeight - 400) loadMore();
+    },{passive:true});
+  }
   // 移动端：筛选面板折叠
   filterToggle.addEventListener('click',()=>{
     const open=filterPanel.classList.toggle('open');
@@ -503,7 +673,7 @@ function bind(){
     });
   },{passive:true});
 }
-initStats(); bind(); render();
+initStats(); initMultiMode(); initFilterControls(); bind(); render();
 </script>
 </body>
 </html>

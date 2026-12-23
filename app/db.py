@@ -219,6 +219,15 @@ class Store:
     def local_sids(self) -> set:
         return {r["subject_id"] for r in self._connect().execute("SELECT DISTINCT subject_id FROM local_files") if r["subject_id"]}
 
+    def refresh_local_stats(self, pairs: Iterable[Tuple[str, int, float]]) -> None:
+        """刷新已存在本地文件的 size/mtime（扫描已获取 stat，无需额外 IO）。"""
+        rows = list(pairs)
+        if not rows:
+            return
+        with self.transaction() as conn:
+            conn.executemany("UPDATE local_files SET size=?, mtime=? WHERE path=?",
+                             [(size, mtime, path) for path, size, mtime in rows])
+
     # ------------------------------ 已看记录 ------------------------------
     def upsert_watched(self, rec: WatchedRecord, *, conn: Optional[sqlite3.Connection] = None) -> None:
         sql = (
@@ -290,7 +299,8 @@ class Store:
             m = movies.get(sid)
             w = watched.get(sid)
             first = lfs[0]
-            rows[sid] = self._compose(sid, m, w, first, [f.path for f in lfs], folders_of(lfs))
+            rows[sid] = self._compose(sid, m, w, first, [f.path for f in lfs], folders_of(lfs),
+                                      file_mtime=max((f.mtime for f in lfs), default=0.0))
 
         # 2) 仅存在于已看记录、本地没有的影片
         for sid, w in watched.items():
@@ -309,17 +319,22 @@ class Store:
     @staticmethod
     def _compose(sid: str, m: Optional[Movie], w: Optional[WatchedRecord],
                  first_file: Optional[LocalFile], files: List[str],
-                 folders: Optional[List[str]] = None) -> Dict[str, Any]:
+                 folders: Optional[List[str]] = None, file_mtime: float = 0.0) -> Dict[str, Any]:
         """把三源数据合成一条前端电影记录。文件信息优先补齐全名。"""
         def val(attr: str, default: Any) -> Any:
             return getattr(m, attr) if m else default
 
         title = val("title", "") or (w.title if w else "") or (first_file.display_cn if first_file else "")
         folder_list = folders or []
+        orig = val("original_title", "")
+        # 历史数据里个别片子把年份误写进 original_title（如千与千寻 -> "2001"），
+        # 否则前端会出现两个年份；纯 4 位年份不作为原名展示。
+        if re.fullmatch(r"(?:19|20)\d{2}", (orig or "").strip()):
+            orig = ""
         return {
             "subject_id": sid,
             "title": title,
-            "original_title": val("original_title", ""),
+            "original_title": orig,
             "year": val("year", None),
             "rating": val("rating", None),
             "rating_count": val("rating_count", None),
@@ -343,6 +358,7 @@ class Store:
             "files": files,
             "folder": folder_list[0] if folder_list else "",
             "folders": folder_list,
+            "file_mtime": file_mtime,
         }
 
     # ------------------------------ 统计 ----------------------------------

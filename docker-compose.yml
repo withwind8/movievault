@@ -7,9 +7,10 @@
 # =============================================================================
 services:
   movievault:
-    build: .
-    # 也可改用预构建镜像（把镜像 push 到你的仓库后）：
-    # image: yourname/movievault:latest
+    # 首选：使用 CI 自动发布的预构建镜像（无需本机构建）
+    image: ghcr.io/withwind8/movievault:latest
+    # 如需从本机源码构建，注释上面一行并取消下面一行注释：
+    # build: .
     container_name: movievault
     restart: unless-stopped
     ports:

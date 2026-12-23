@@ -58,10 +58,20 @@ movie-vault/
 └── pytest.ini
 ```
 
-## 打包发布到镜像仓库（可选）
+## CI/CD 自动构建与发布（首选）
+
+仓库已配置 GitHub Actions（`.github/workflows/ci.yml`）：
+
+1. **测试**：Python 3.11 安装 `requirements-dev.txt`，运行 `pytest --cov=app`，上传覆盖率 Artifact 与 Step Summary。
+2. **镜像**：测试通过后用 `docker/setup-buildx-action` + `docker/build-push-action` 构建并推送到 **GHCR**：`ghcr.io/withwind8/movievault`，标签含 `latest`、分支名、commit SHA、语义化版本；使用 GitHub Actions 缓存加速构建。
+3. **Docker Hub（可选）**：在仓库 Settings → Secrets and variables → Actions 中配置 `DOCKERHUB_USERNAME` 与 `DOCKERHUB_TOKEN` 后，会自动同步推送到 Docker Hub。
+
+Dockerfile 支持 `PIP_INDEX_URL` 构建参数（默认清华源，CI 中设为 `https://pypi.org/simple`）。
+
+## 手动打包（备选）
 
 ```bash
+docker build --build-arg PIP_INDEX_URL=https://pypi.org/simple -t movievault:latest .
 docker tag movievault:latest <你的仓库>/movievault:1.0.0
 docker push <你的仓库>/movievault:1.0.0
-# 然后把 docker-compose.yml 的 build: . 改为 image: <你的仓库>/movievault:1.0.0
 ```
