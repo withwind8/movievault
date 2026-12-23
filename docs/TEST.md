@@ -14,8 +14,8 @@ pytest tests/test_db.py -v   # 单个文件
 
 | 项目 | 结果 |
 | --- | --- |
-| 测试总数 | 64 passed, 0 failed |
-| 覆盖率 | **75%**（1470 语句 / 367 未覆盖） |
+| 测试总数 | 65 passed, 0 failed |
+| 覆盖率 | **75%**（约 1470 语句） |
 | 执行环境 | Python 3.13 本地实测；CI 使用 Python 3.11 |
 | 命令 | `pytest -q --cov=app --cov-report=term-missing` |
 

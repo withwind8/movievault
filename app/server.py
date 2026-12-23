@@ -64,6 +64,7 @@ class WebServer:
         self.notify_enabled = bool(notifier.get("enabled", False))
         self._notify_timer: Optional[threading.Timer] = None
         self._notify_lock = threading.Lock()
+        self._shutdown_lock = threading.Lock()
         self._httpd: Optional[ThreadingHTTPServer] = None
         outer = self
 
@@ -203,18 +204,27 @@ class WebServer:
             timer.start()
 
     def serve_forever(self) -> None:
-        self._httpd = _HTTPServer((self.host, self.port), self._Handler)
-        self._httpd.daemon_threads = True
+        httpd = _HTTPServer((self.host, self.port), self._Handler)
+        httpd.daemon_threads = True
+        with self._shutdown_lock:
+            self._httpd = httpd
         self._log(f"监听 http://{self.host}:{self.port}")
         try:
-            self._httpd.serve_forever(poll_interval=0.5)
+            httpd.serve_forever(poll_interval=0.5)
         except KeyboardInterrupt:
             pass
         finally:
-            self.shutdown()
+            # serve_forever 已退出，此处只释放监听套接字；避免与外部 shutdown()
+            # 并发调用 self.shutdown() 造成 _httpd 竞态置空。
+            with self._shutdown_lock:
+                if self._httpd is httpd:
+                    self._httpd = None
+            httpd.server_close()
 
     def shutdown(self) -> None:
-        if self._httpd is not None:
-            self._httpd.shutdown()
-            self._httpd.server_close()
+        with self._shutdown_lock:
+            httpd = self._httpd
             self._httpd = None
+        if httpd is not None:
+            httpd.shutdown()
+            httpd.server_close()

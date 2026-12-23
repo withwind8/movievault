@@ -144,8 +144,8 @@ pytest -q --cov=app --cov-report=term-missing
 
 | 项目 | 结果 |
 | --- | --- |
-| 通过情况 | **64 passed, 0 failed** |
-| 覆盖率 | **75%**（1470 语句 / 367 未覆盖，`pytest-cov` 统计） |
+| 通过情况 | **65 passed, 0 failed** |
+| 覆盖率 | **75%**（约 1470 语句，`pytest-cov` 统计） |
 | 网络依赖 | 全部 mock，无外网调用 |
 
 GitHub Actions（[`.github/workflows/ci.yml`](.github/workflows/ci.yml)）在每次 push / PR 时自动执行 pytest 并上传覆盖率报告（Artifact + Step Summary）；`master`/`main` 分支和 `v*` 标签通过后自动用 Buildx 构建并推送镜像到 **GHCR** `ghcr.io/withwind8/movievault`（标签含 `latest`、分支名、SHA、语义化版本）。若仓库配置了 Secrets `DOCKERHUB_USERNAME` 与 `DOCKERHUB_TOKEN`，会同时推送到 Docker Hub。详见 [`docs/TEST.md`](docs/TEST.md) 与 [`docs/BUILD.md`](docs/BUILD.md)。

@@ -65,7 +65,10 @@ def test_server_endpoints(cfg, store, template):
     server.port = 0  # 让 OS 分配端口
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
-    time.sleep(0.3)
+    for _ in range(100):
+        if server._httpd is not None:
+            break
+        time.sleep(0.02)
     port = server._httpd.server_address[1]
     base = f"http://127.0.0.1:{port}"
 
@@ -126,3 +129,37 @@ def test_client_disconnect_does_not_emit_500(cfg, store, template):
     assert h.sent == [200]  # 没有尝试发送 500
     with pytest.raises(ClientDisconnected):
         server._send(h, 200, b"x")
+
+
+def test_concurrent_shutdown_is_safe(cfg, store, template):
+    """服务线程自然退出与外部 shutdown() 并发时不应出现 None 属性竞态。"""
+    from app.douban_service import DoubanService
+    from app.http_client import DoubanHTTP
+    from app.sync import SyncEngine
+
+    http = DoubanHTTP(cfg, sleep=lambda _: None)
+    renderer = make_renderer(cfg, store, template)
+    renderer.render()
+    server = WebServer(cfg, SyncEngine(cfg, store, http, DoubanService(cfg, store, http), renderer), renderer)
+    server.port = 0
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    for _ in range(100):
+        if server._httpd is not None:
+            break
+        time.sleep(0.02)
+    errors = []
+
+    def call_shutdown():
+        try:
+            server.shutdown()
+        except Exception as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    t1 = threading.Thread(target=call_shutdown)
+    t2 = threading.Thread(target=call_shutdown)
+    t1.start(); t2.start()
+    t1.join(timeout=5); t2.join(timeout=5)
+    thread.join(timeout=5)
+    assert not errors
+    assert server._httpd is None
