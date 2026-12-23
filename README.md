@@ -150,6 +150,8 @@ pytest -q --cov=app --cov-report=term-missing
 
 GitHub Actions（[`.github/workflows/ci.yml`](.github/workflows/ci.yml)）在每次 push / PR 时自动执行 pytest 并上传覆盖率报告（Artifact + Step Summary）；`master`/`main` 分支和 `v*` 标签通过后自动用 Buildx 构建并推送镜像到 **GHCR** `ghcr.io/withwind8/movievault`（标签含 `latest`、分支名、SHA、语义化版本）。若仓库配置了 Secrets `DOCKERHUB_USERNAME` 与 `DOCKERHUB_TOKEN`，会同时推送到 Docker Hub。详见 [`docs/TEST.md`](docs/TEST.md) 与 [`docs/BUILD.md`](docs/BUILD.md)。
 
+**CI/CD 实测状态（2026-12-23）**：`Pytest + Coverage` 与 `Build & Push Image` 两个作业均 `success`；覆盖率 Artifact 已上传；GHCR 已发布 `latest`、`master`、`sha-088caf4` 三个标签，匿名可拉取。
+
 ---
 
 ## 文档

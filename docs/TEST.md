@@ -37,6 +37,8 @@ pytest tests/test_db.py -v   # 单个文件
 
 每次 push / PR 由 `.github/workflows/ci.yml` 自动执行上述命令，覆盖率报告以 Artifact 和 Step Summary 形式保留。
 
+**CI 验证（2026-12-23，run `51332252432`）**：`Pytest + Coverage` 与 `Build & Push Image` 均 `success`，`coverage-report` Artifact 已上传；成功后自动发布的 GHCR 镜像 `ghcr.io/withwind8/movievault:latest` 已验证可匿名拉取。
+
 ## 测试哲学
 
 **所有网络访问都被 mock**，测试不依赖豆瓣、不需要真实账号、不会因为限流而失败。核心手段：
