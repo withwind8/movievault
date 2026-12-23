@@ -9,6 +9,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import sqlite3
 import threading
 import time
@@ -75,6 +76,14 @@ CREATE TABLE IF NOT EXISTS state (
 
 def now_str() -> str:
     return time.strftime("%Y-%m-%d %H:%M:%S")
+
+
+def normalize_folder(folder: str) -> str:
+    """规范化相对文件夹路径：统一斜杠、去掉前导 / 与 ./，根目录返回空串。"""
+    f = (folder or "").replace("\\", "/").strip()
+    f = re.sub(r"^(\./|/)+", "", f)
+    parts = [p for p in f.split("/") if p and p != "." and p != ".."]
+    return "/".join(parts)
 
 
 class Store:
@@ -261,11 +270,19 @@ class Store:
         watched = {w.subject_id: w for w in self.all_watched()}
         files = self.all_local_files()
 
-        # 一个 subject_id 可能对应多个本地文件：合并为一条，files 列表保留全部
+        # 一个 subject_id 可能对应多个本地文件：合并为一条，files/folders 列表保留全部
         local_groups: Dict[str, List[LocalFile]] = {}
         for lf in files:
             if lf.subject_id:
                 local_groups.setdefault(lf.subject_id, []).append(lf)
+
+        def folders_of(lfs: List[LocalFile]) -> List[str]:
+            out = set()
+            for lf in lfs:
+                # 兼容历史数据中 folder 为空或带前导斜杠的情况
+                raw = lf.folder or os.path.dirname(lf.path)
+                out.add(normalize_folder(raw))
+            return sorted(out)
 
         rows: Dict[str, Dict[str, Any]] = {}
         # 1) 本地影片（以 local_files 的 sid 为准）
@@ -273,30 +290,32 @@ class Store:
             m = movies.get(sid)
             w = watched.get(sid)
             first = lfs[0]
-            rows[sid] = self._compose(sid, m, w, first, [f.path for f in lfs])
+            rows[sid] = self._compose(sid, m, w, first, [f.path for f in lfs], folders_of(lfs))
 
         # 2) 仅存在于已看记录、本地没有的影片
         for sid, w in watched.items():
             if sid in rows:
                 continue
             m = movies.get(sid)
-            rows[sid] = self._compose(sid, m, w, None, [])
+            rows[sid] = self._compose(sid, m, w, None, [], [])
 
         # 3) 仅有元数据、既无本地也无已看（极少，如手工补录）
         for sid, m in movies.items():
             if sid not in rows:
-                rows[sid] = self._compose(sid, m, None, None, [])
+                rows[sid] = self._compose(sid, m, None, None, [], [])
 
         return list(rows.values())
 
     @staticmethod
     def _compose(sid: str, m: Optional[Movie], w: Optional[WatchedRecord],
-                 first_file: Optional[LocalFile], files: List[str]) -> Dict[str, Any]:
+                 first_file: Optional[LocalFile], files: List[str],
+                 folders: Optional[List[str]] = None) -> Dict[str, Any]:
         """把三源数据合成一条前端电影记录。文件信息优先补齐全名。"""
         def val(attr: str, default: Any) -> Any:
             return getattr(m, attr) if m else default
 
         title = val("title", "") or (w.title if w else "") or (first_file.display_cn if first_file else "")
+        folder_list = folders or []
         return {
             "subject_id": sid,
             "title": title,
@@ -322,7 +341,8 @@ class Store:
             "my_date": w.my_date if w else "",
             "comment": w.comment if w else "",
             "files": files,
-            "folder": first_file.folder if first_file else "",
+            "folder": folder_list[0] if folder_list else "",
+            "folders": folder_list,
         }
 
     # ------------------------------ 统计 ----------------------------------

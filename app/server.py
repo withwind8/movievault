@@ -17,6 +17,7 @@ import hmac
 import json
 import mimetypes
 import os
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -28,6 +29,22 @@ from .config import Config
 from .logutil import log as log_line
 from .renderer import Renderer
 from .sync import SyncEngine
+
+
+class ClientDisconnected(Exception):
+    """客户端在响应写完前主动断开（浏览器取消加载图片/页面等正常现象）。"""
+
+
+class _HTTPServer(ThreadingHTTPServer):
+    """抑制客户端断开时的堆栈刷屏，其余异常只记一行摘要。"""
+
+    daemon_threads = True
+
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        exc = sys.exc_info()[1]
+        if isinstance(exc, (BrokenPipeError, ConnectionResetError)):
+            return
+        log_line("web", f"连接处理异常 {client_address[0]}: {exc!r}")
 
 
 class WebServer:
@@ -71,15 +88,18 @@ class WebServer:
 
     def _send(self, h: "BaseHTTPRequestHandler", code: int, body: bytes,
               ctype: str = "text/html; charset=utf-8", extra: Optional[Dict[str, str]] = None) -> None:
-        h.send_response(code)
-        h.send_header("Content-Type", ctype)
-        h.send_header("Content-Length", str(len(body)))
-        h.send_header("Cache-Control", "no-cache")
-        for k, v in (extra or {}).items():
-            h.send_header(k, v)
-        h.end_headers()
-        if body:
-            h.wfile.write(body)
+        try:
+            h.send_response(code)
+            h.send_header("Content-Type", ctype)
+            h.send_header("Content-Length", str(len(body)))
+            h.send_header("Cache-Control", "no-cache")
+            for k, v in (extra or {}).items():
+                h.send_header(k, v)
+            h.end_headers()
+            if body:
+                h.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError) as exc:
+            raise ClientDisconnected from exc
 
     def _json(self, h: "BaseHTTPRequestHandler", code: int, obj: Any) -> None:
         self._send(h, code, json.dumps(obj, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
@@ -116,10 +136,16 @@ class WebServer:
                 self._json(h, 200, {"ok": True, "running": self.engine.running})
             else:
                 self._send(h, 404, b"not found", "text/plain")
+        except ClientDisconnected:
+            # 客户端已断开，无需再尝试写 500（否则会引发二次 BrokenPipe）
+            return
         except Exception as exc:  # noqa: BLE001
             # 细节只写日志，不返回给客户端（避免泄露内部路径/异常信息）
             self._log(f"GET {path} 处理失败: {exc!r}")
-            self._json(h, 500, {"error": "internal error"})
+            try:
+                self._json(h, 500, {"error": "internal error"})
+            except ClientDisconnected:
+                pass
 
     def handle_post(self, h: "BaseHTTPRequestHandler") -> None:
         path = urlparse(h.path).path
@@ -152,9 +178,14 @@ class WebServer:
                 self._json(h, 200, {"accepted": True, "debounce_seconds": self.debounce})
             else:
                 self._send(h, 404, b"not found", "text/plain")
+        except ClientDisconnected:
+            return
         except Exception as exc:  # noqa: BLE001
             self._log(f"POST {path} 处理失败: {exc!r}")
-            self._json(h, 500, {"error": "internal error"})
+            try:
+                self._json(h, 500, {"error": "internal error"})
+            except ClientDisconnected:
+                pass
 
     def _schedule_notify(self) -> None:
         """合并短时间内的多次文件变化通知，只触发一次同步。"""
@@ -172,7 +203,7 @@ class WebServer:
             timer.start()
 
     def serve_forever(self) -> None:
-        self._httpd = ThreadingHTTPServer((self.host, self.port), self._Handler)
+        self._httpd = _HTTPServer((self.host, self.port), self._Handler)
         self._httpd.daemon_threads = True
         self._log(f"监听 http://{self.host}:{self.port}")
         try:

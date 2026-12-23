@@ -60,6 +60,18 @@ def test_build_movies_view(store):
     assert {r["subject_id"]: r for r in store.build_movies_view()}["3"]["title"] == "看过C"
 
 
+def test_folders_normalized_and_merged(store):
+    store.upsert_movie(sample_movie("1"))
+    store.upsert_local_file(LocalFile(path="00000小朋友/A.mp4", subject_id="1", folder="/00000小朋友"))
+    store.upsert_local_file(LocalFile(path="00000小朋友/宫崎骏合集/B.mkv", subject_id="1",
+                                      folder="/00000小朋友/宫崎骏合集"))
+    store.upsert_local_file(LocalFile(path="root.mp4", subject_id="2", folder=""))
+    rows = {r["subject_id"]: r for r in store.build_movies_view()}
+    assert rows["1"]["folder"] == "00000小朋友"
+    assert rows["1"]["folders"] == ["00000小朋友", "00000小朋友/宫崎骏合集"]
+    assert rows["2"]["folders"] == [""]
+
+
 def test_counts(store):
     store.upsert_movie(sample_movie("1"))
     store.upsert_local_file(LocalFile(path="a.mp4", subject_id="1"))

@@ -4,6 +4,8 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>__PAGE_TITLE__</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop stop-color='%23f4cf72'/%3E%3Cstop offset='1' stop-color='%23c98f1f'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='15' fill='url(%23g)'/%3E%3Crect x='12' y='18' width='40' height='29' rx='5' fill='%231a1300'/%3E%3Cpath d='M27 24.5l13 8-13 8z' fill='%23f4cf72'/%3E%3Crect x='12' y='18' width='40' height='6' rx='3' fill='%23f4cf72' opacity='.55'/%3E%3C/svg%3E">
+<link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='15' fill='%23e8b339'/%3E%3Crect x='12' y='18' width='40' height='29' rx='5' fill='%231a1300'/%3E%3Cpath d='M27 24.5l13 8-13 8z' fill='%23f4cf72'/%3E%3C/svg%3E">
 <style>
   :root{
     --bg:#0e1014; --bg2:#15181f; --card:#1a1e27; --card-h:#222734;
@@ -131,7 +133,19 @@
   .meta{font-size:12px;color:var(--muted);margin-top:9px;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
   .meta .year{color:#b9c0cd}
   .tag{background:var(--bg2);border:1px solid var(--line);color:#aab2c0;font-size:10px;padding:2px 7px;border-radius:5px}
-  .mine{color:var(--accent);letter-spacing:1px;font-size:11px;margin-left:auto}
+  /* 已看状态、我的评价、已看时间合并展示，移动端同样直接可见 */
+  .mine-box{
+    margin-top:9px;padding:6px 9px;border-radius:8px;
+    background:rgba(63,178,127,.09);border:1px solid rgba(63,178,127,.24);
+    font-size:11px;display:flex;flex-wrap:wrap;align-items:center;gap:3px 8px;line-height:1.5;
+  }
+  .mine-box .mine-tag{color:var(--green);font-weight:700}
+  .mine-box .mine-stars{color:var(--accent);letter-spacing:1px;white-space:nowrap}
+  .mine-box .mine-date{color:#b9c0cd;white-space:nowrap;margin-left:auto}
+  .mine-comment{
+    margin-top:5px;font-size:11px;color:var(--muted);line-height:1.45;
+    display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;
+  }
   .genres{margin-top:8px;font-size:11px;color:#7c8698;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 
   .empty{grid-column:1/-1;text-align:center;padding:80px 20px;color:var(--muted)}
@@ -160,9 +174,12 @@
     .search{height:40px;padding:0 11px}
     .search input{font-size:16px} /* 避免 iOS 聚焦输入框时自动放大页面 */
     .filter-toggle{display:inline-flex;height:40px}
-    .filters{display:none;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
+    .filters{display:none;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px;max-height:68vh;overflow-y:auto}
     .filters.open{display:grid}
     .filters select{width:100%;min-width:0;font-size:13px;padding:8px 30px 8px 10px;text-overflow:ellipsis}
+    .mine-box{font-size:10px;padding:5px 7px;gap:2px 6px}
+    .mine-box .mine-date{margin-left:0}
+    .mine-comment{font-size:10px}
     .filters .chip{grid-column:1/-1;justify-content:center;display:none}
     .filters .chip.show{display:flex}
     .toolrow{flex-direction:column;align-items:stretch;gap:8px;margin-top:8px}
@@ -215,6 +232,7 @@
       <select id="fCountry"><option value="">全部国家/地区</option></select>
       <select id="fLang"><option value="">全部语言</option></select>
       <select id="fGenre"><option value="">全部类型</option></select>
+      <select id="fFolder"><option value="">全部文件夹</option></select>
       <div class="chip" id="clearChip">✕ 清除筛选</div>
     </div>
     <div class="toolrow">
@@ -245,25 +263,134 @@ const filterPanel = $('#filterPanel');
 const filterToggle = $('#filterToggle');
 const toolbar = $('#toolbar');
 const esc = s => String(s==null?'':s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-let state = { q:'', watch:'', local:'', rating:'', decade:'', country:'', lang:'', genre:'', sort:'rating', shown:60 };
+const FILTER_KEYS = ['watch','local','rating','decade','country','lang','genre','folder'];
+let state = { q:'', watch:'', local:'', rating:'', decade:'', country:'', lang:'', genre:'', folder:'', sort:'rating', shown:60 };
+
+const FILTERS = [
+  { id:'fWatch', key:'watch', label:'全部观看状态',
+    values:[['yes','✓ 已看'],['no','未看']] },
+  { id:'fLocal', key:'local', label:'全部片源',
+    values:[['yes','本地可看'],['no','仅豆瓣记录']] },
+  { id:'fRating', key:'rating', label:'全部评分',
+    values:[['9','9 分以上'],['8','8 分以上'],['7','7 分以上'],['6','6 分以上'],['0','暂无评分']] },
+  { id:'fDecade', key:'decade', label:'全部年代', dynamic:'decade' },
+  { id:'fCountry', key:'country', label:'全部国家/地区', dynamic:'countries' },
+  { id:'fLang', key:'lang', label:'全部语言', dynamic:'languages' },
+  { id:'fGenre', key:'genre', label:'全部类型', dynamic:'genres' },
+  { id:'fFolder', key:'folder', label:'全部文件夹', dynamic:'folders' },
+];
 
 function scoreColor(v){ if(v==null) return 'var(--muted)'; if(v>=8.5) return 'var(--green)'; if(v>=7.5) return 'var(--accent)'; if(v>=6.5) return 'var(--blue)'; if(v>=5.5) return 'var(--orange)'; return 'var(--gray)'; }
 
 function uniqueVals(key){
   const set = new Set();
   MOVIES.forEach(m => (m[key]||[]).forEach(v => v && set.add(v)));
-  return [...set].sort((a,b)=>a.localeCompare(b,'zh'));
+  return [...set];
 }
-function fillSelect(el, vals){
-  vals.forEach(v => { const o=document.createElement('option'); o.value=v; o.textContent=v; el.appendChild(o); });
+// 文件夹匹配：选父目录时包含其所有子目录；__root__ 表示根目录下的文件
+function folderMatch(m, value){
+  const fs = m.folders || (m.folder ? [m.folder] : []);
+  if(value === '__root__') return fs.includes('');
+  return fs.some(f => f && (f === value || f.startsWith(value + '/')));
 }
-function initFilters(){
-  const decades=[...new Set(MOVIES.map(m=>m.year?Math.floor(m.year/10)*10:null).filter(Boolean))].sort((a,b)=>b-a);
-  const dsel=$('#fDecade');
-  decades.forEach(d=>{const o=document.createElement('option');o.value=d;o.textContent=d+'s';dsel.appendChild(o);});
-  fillSelect($('#fCountry'), uniqueVals('countries'));
-  fillSelect($('#fLang'), uniqueVals('languages'));
-  fillSelect($('#fGenre'), uniqueVals('genres'));
+function optionMatch(m, key, value){
+  switch(key){
+    case 'watch': return value==='yes' ? !!m.watched : !m.watched;
+    case 'local': return value==='yes' ? !!m.local : !m.local;
+    case 'rating': return value==='0' ? m.rating==null : (m.rating!=null && m.rating>=parseFloat(value));
+    case 'decade': return !!m.year && Math.floor(m.year/10)*10 === Number(value);
+    case 'country': return (m.countries||[]).includes(value);
+    case 'lang': return (m.languages||[]).includes(value);
+    case 'genre': return (m.genres||[]).includes(value);
+    case 'folder': return folderMatch(m, value);
+  }
+  return true;
+}
+// skipKey 用于计算某个筛选器的分面计数：只按其他筛选条件过滤
+function match(m, skipKey){
+  if(state.q){
+    const q=state.q.toLowerCase();
+    const hay=[m.title,m.original_title,m.query_cn,m.query_en].map(x=>(x||'').toLowerCase());
+    if(!hay.some(x=>x.includes(q))) return false;
+  }
+  for(const key of FILTER_KEYS){
+    if(key===skipKey || !state[key]) continue;
+    if(!optionMatch(m, key, state[key])) return false;
+  }
+  return true;
+}
+// 按层级构建文件夹选项：同级按影片数降序，父目录始终排在子目录前
+function folderOptions(){
+  const paths = new Set();
+  MOVIES.forEach(m => (m.folders||[]).forEach(f => {
+    if(f === '') paths.add('__root__');
+    else {
+      const segs = f.split('/').filter(Boolean);
+      for(let i=1;i<=segs.length;i++) paths.add(segs.slice(0,i).join('/'));
+    }
+  }));
+  const countOf = v => MOVIES.filter(m=>folderMatch(m,v)).length;
+  const nodes = new Map();
+  for(const p of paths){
+    if(p === '__root__') continue;
+    const segs = p.split('/');
+    let parent = null;
+    for(let i=0;i<segs.length;i++){
+      const key = segs.slice(0,i+1).join('/');
+      if(!nodes.has(key)) nodes.set(key, {key, label:segs[i], depth:i, children:[]});
+      const node = nodes.get(key);
+      if(parent){
+        const pn = nodes.get(parent);
+        if(!pn.children.includes(key)) pn.children.push(key);
+      }
+      parent = key;
+    }
+  }
+  const sortSiblings = keys => keys.sort((a,b)=>countOf(b)-countOf(a)||nodes.get(a).label.localeCompare(nodes.get(b).label,'zh'));
+  const out = [];
+  const roots = sortSiblings([...nodes.values()].filter(n=>n.depth===0).map(n=>n.key));
+  if(paths.has('__root__')) roots.unshift('__root__');
+  // 根目录也参与同级排序（按数量）
+  if(paths.has('__root__')){
+    const rootCount = countOf('__root__');
+    const before = roots.slice(1).filter(k=>countOf(k)>rootCount);
+    const after = roots.slice(1).filter(k=>countOf(k)<=rootCount);
+    roots.length = 0;
+    roots.push(...before, '__root__', ...after);
+  }
+  const walk = key => {
+    if(key === '__root__'){
+      out.push({value:'__root__', text:'📁 根目录', count:countOf('__root__')});
+      return;
+    }
+    const node = nodes.get(key);
+    const pad = node.depth>1 ? '　'.repeat(node.depth-1)+'└ ' : (node.depth===1?'├ ':'');
+    out.push({value:key, text:pad+node.label, count:countOf(key)});
+    sortSiblings(node.children).forEach(walk);
+  };
+  roots.forEach(walk);
+  return out;
+}
+function collectOptions(def){
+  if(def.values) return def.values.map(([value,text])=>({value,text}));
+  if(def.dynamic === 'decade'){
+    const decades=[...new Set(MOVIES.map(m=>m.year?Math.floor(m.year/10)*10:null).filter(Boolean))];
+    return decades.map(d=>({value:d, text:d+'s'}));
+  }
+  if(def.dynamic === 'folders') return folderOptions();
+  return uniqueVals(def.dynamic).map(v=>({value:v, text:v}));
+}
+function updateFilterOptions(){
+  for(const def of FILTERS){
+    const base = MOVIES.filter(m=>match(m, def.key));
+    const opts = collectOptions(def).map(o=>({...o, count:base.filter(m=>optionMatch(m,def.key,o.value)).length}));
+    if(def.dynamic !== 'folders') opts.sort((a,b)=>b.count-a.count || a.text.localeCompare(b.text,'zh'));
+    const sel = $('#'+def.id);
+    sel.innerHTML = `<option value="">${esc(def.label)} (${base.length})</option>` +
+      opts.map(o=>`<option value="${esc(o.value)}">${esc(o.text)} (${o.count})</option>`).join('');
+    sel.value = state[def.key];
+    sel.classList.toggle('hl', !!state[def.key]);
+  }
 }
 function initStats(){
   const rated=MOVIES.filter(m=>m.rating!=null);
@@ -275,30 +402,6 @@ function initStats(){
   $('#statWatched').textContent=watched.length;
   $('#statTodo').textContent=local.filter(m=>!m.watched).length;
   $('#statAvg').textContent=avg;
-}
-function match(m){
-  if(state.q){
-    const q=state.q.toLowerCase();
-    const hay=[m.title,m.original_title,m.query_cn,m.query_en].map(x=>(x||'').toLowerCase());
-    if(!hay.some(x=>x.includes(q))) return false;
-  }
-  if(state.watch){
-    if(state.watch==='yes' && !m.watched) return false;
-    if(state.watch==='no' && m.watched) return false;
-  }
-  if(state.local){
-    if(state.local==='yes' && !m.local) return false;
-    if(state.local==='no' && m.local) return false;
-  }
-  if(state.rating){
-    if(state.rating==='0'){ if(m.rating!=null) return false; }
-    else { if(m.rating==null || m.rating < parseFloat(state.rating)) return false; }
-  }
-  if(state.decade){ if(!m.year || Math.floor(m.year/10)*10 != state.decade) return false; }
-  if(state.country){ if(!(m.countries||[]).includes(state.country)) return false; }
-  if(state.lang){ if(!(m.languages||[]).includes(state.lang)) return false; }
-  if(state.genre){ if(!(m.genres||[]).includes(state.genre)) return false; }
-  return true;
 }
 function sortList(list){
   const s=state.sort;
@@ -315,13 +418,17 @@ function cardHTML(m){
   const title=esc(m.title||m.original_title||m.query_cn||'未命名');
   const poster=m.cover?`<img src="${cover}" alt="${title}" loading="lazy" onload="this.classList.add('loaded')" onerror="this.style.display='none'">`:'';
   const ph=m.cover?'':'<div class="ph">暂无海报</div>';
-  const badges=`${m.watched?'<span class="badge watch">✓ 已看</span>':''}${m.local?'<span class="badge local">本地</span>':''}`;
+  const badges=m.local?'<span class="badge local">本地</span>':'';
   const genres=(m.genres||[]).slice(0,3).map(g=>`<span class="tag">${esc(g)}</span>`).join('');
   const country=(m.countries||[])[0]||'';
   const lang=(m.languages||[])[0]||'';
-  const myStars=m.my_rating?`<span class="mine" title="我的评分（${m.my_rating}星）">${'★'.repeat(m.my_rating)}${'☆'.repeat(Math.max(0,5-m.my_rating))}</span>`:'';
   const orig=m.original_title?`<div class="orig">${esc(m.original_title)}</div>`:'';
   const dir=m.directors&&m.directors.length?` · ${esc(m.directors[0])}`:'';
+  // 已看状态 + 我的评分 + 已看日期合并为一块，直接显示（不依赖悬停）
+  const myStars=m.my_rating?`<span class="mine-stars">${'★'.repeat(m.my_rating)}${'☆'.repeat(Math.max(0,5-m.my_rating))}</span>`:'';
+  const myDate=m.my_date?`<span class="mine-date">${esc(m.my_date)}</span>`:'';
+  const mineBox=m.watched?`<div class="mine-box"><span class="mine-tag">✓ 已看</span>${myStars}${myDate}</div>`:'';
+  const myComment=(m.watched && m.comment)?`<div class="mine-comment" title="${esc(m.comment)}">“${esc(m.comment)}”</div>`:'';
   const tip=`${title}${m.watched?' · 已看'+(m.my_date?' '+m.my_date:''):''}${m.local?' · 本地可看':''}`;
   const link=m.url?`href="${esc(m.url)}" target="_blank" rel="noopener"`:'';
   return `<a class="card" ${link} title="${esc(tip)}">
@@ -329,28 +436,26 @@ function cardHTML(m){
     <div class="info">
       <div class="title">${title}</div>
       ${orig}
-      <div class="meta"><span class="year">${m.year||'—'}</span>${country?`<span class="tag">${esc(country)}</span>`:''}${lang?`<span class="tag">${esc(lang)}</span>`:''}${myStars}</div>
+      <div class="meta"><span class="year">${m.year||'—'}</span>${country?`<span class="tag">${esc(country)}</span>`:''}${lang?`<span class="tag">${esc(lang)}</span>`:''}</div>
+      ${mineBox}${myComment}
       <div class="genres">${genres}${dir}</div>
     </div>
   </a>`;
 }
 function render(reset=true){
   if(reset) state.shown=60;
-  const list=sortList(MOVIES.filter(match));
+  updateFilterOptions();
+  const list=sortList(MOVIES.filter(m=>match(m)));
   $('#resultInfo').innerHTML=`找到 <b>${list.length}</b> 部影片`;
   const slice=list.slice(0,state.shown);
   grid.innerHTML=slice.length?slice.map(cardHTML).join(''):`<div class="empty"><div class="big">🎞️</div><div>没有符合条件的影片，试试调整筛选条件</div></div>`;
   $('#moreBtn').style.display=list.length>state.shown?'block':'none';
-  const anyFilter=state.q||state.watch||state.local||state.rating||state.decade||state.country||state.lang||state.genre;
+  const anyFilter=state.q||FILTER_KEYS.some(k=>state[k]);
   $('#clearChip').classList.toggle('show',!!anyFilter);
-  const activeCount=[state.watch,state.local,state.rating,state.decade,state.country,state.lang,state.genre].filter(Boolean).length;
+  const activeCount=FILTER_KEYS.filter(k=>state[k]).length;
   const badge=$('#filterCount');
   badge.textContent=activeCount;
   badge.classList.toggle('show',activeCount>0);
-  ['fWatch','fLocal','fRating','fDecade','fCountry','fLang','fGenre'].forEach((id,i)=>{
-    const key=['watch','local','rating','decade','country','lang','genre'][i];
-    $('#'+id).classList.toggle('hl',!!state[key]);
-  });
 }
 function closeFilterPanel(){
   filterPanel.classList.remove('open');
@@ -359,15 +464,13 @@ function closeFilterPanel(){
 }
 function bind(){
   let t; $('#q').addEventListener('input',e=>{clearTimeout(t);t=setTimeout(()=>{state.q=e.target.value.trim();render();},200);});
-  const map={fWatch:'watch',fLocal:'local',fRating:'rating',fDecade:'decade',fCountry:'country',fLang:'lang',fGenre:'genre'};
-  Object.entries(map).forEach(([id,key])=>{$('#'+id).addEventListener('change',e=>{state[key]=e.target.value;render();});});
+  FILTERS.forEach(def=>$('#'+def.id).addEventListener('change',e=>{state[def.key]=e.target.value;render();}));
   document.querySelectorAll('.sort-btn').forEach(b=>b.addEventListener('click',()=>{
     document.querySelectorAll('.sort-btn').forEach(x=>x.classList.remove('active'));
     b.classList.add('active'); state.sort=b.dataset.sort; render();
   }));
   $('#clearChip').addEventListener('click',()=>{
-    state.q=''; state.watch=state.local=state.rating=state.decade=state.country=state.lang=state.genre='';
-    ['fWatch','fLocal','fRating','fDecade','fCountry','fLang','fGenre'].forEach(id=>$('#'+id).value='');
+    state.q=''; FILTER_KEYS.forEach(k=>state[k]='');
     $('#q').value=''; render();
   });
   $('#moreBtn').addEventListener('click',()=>{state.shown+=60;render(false);});
@@ -400,7 +503,7 @@ function bind(){
     });
   },{passive:true});
 }
-initStats(); initFilters(); bind(); render();
+initStats(); bind(); render();
 </script>
 </body>
 </html>

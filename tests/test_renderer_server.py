@@ -86,3 +86,43 @@ def test_server_endpoints(cfg, store, template):
             assert e.code == 401
     finally:
         server.shutdown()
+
+
+def test_client_disconnect_does_not_emit_500(cfg, store, template):
+    """浏览器提前取消加载导致的 BrokenPipeError 应静默忽略，不补发 500。"""
+    from app.douban_service import DoubanService
+    from app.http_client import DoubanHTTP
+    from app.server import ClientDisconnected
+
+    http = DoubanHTTP(cfg, sleep=lambda _: None)
+    douban = DoubanService(cfg, store, http)
+    renderer = make_renderer(cfg, store, template)
+    renderer.render()
+    server = WebServer(cfg, SyncEngine(cfg, store, http, douban, renderer), renderer)
+
+    class BrokenFile:
+        def write(self, _):
+            raise BrokenPipeError(32, "Broken pipe")
+
+    class FakeHandler:
+        path = "/"
+        headers = {}
+
+        def __init__(self):
+            self.wfile = BrokenFile()
+            self.sent = []
+
+        def send_response(self, code):
+            self.sent.append(code)
+
+        def send_header(self, *args):
+            pass
+
+        def end_headers(self):
+            pass
+
+    h = FakeHandler()
+    server.handle_get(h)
+    assert h.sent == [200]  # 没有尝试发送 500
+    with pytest.raises(ClientDisconnected):
+        server._send(h, 200, b"x")
