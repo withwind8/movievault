@@ -15,7 +15,7 @@ pytest tests/test_db.py -v   # 单个文件
 | 项目 | 结果 |
 | --- | --- |
 | 测试总数 | 65 passed, 0 failed |
-| 覆盖率 | **75%**（约 1470 语句） |
+| 覆盖率 | **75%**（1478 语句 / 368 未覆盖） |
 | 执行环境 | Python 3.13 本地实测；CI 使用 Python 3.11 |
 | 命令 | `pytest -q --cov=app --cov-report=term-missing` |
 
@@ -37,7 +37,7 @@ pytest tests/test_db.py -v   # 单个文件
 
 每次 push / PR 由 `.github/workflows/ci.yml` 自动执行上述命令，覆盖率报告以 Artifact 和 Step Summary 形式保留。
 
-**CI 验证（2026-12-23，run `51332252432`）**：`Pytest + Coverage` 与 `Build & Push Image` 均 `success`，`coverage-report` Artifact 已上传；成功后自动发布的 GHCR 镜像 `ghcr.io/withwind8/movievault:latest` 已验证可匿名拉取。
+**CI 验证（2026-12-23，run `51333571506`）**：`Pytest + Coverage`（65 passed，75% coverage）与 `Build & Push Image` 均 `success`，`coverage-report` Artifact 已上传；成功后自动发布的 GHCR 镜像 `ghcr.io/withwind8/movievault:latest` 已验证可匿名拉取。
 
 ## 测试哲学
 
@@ -67,6 +67,7 @@ pytest tests/test_db.py -v   # 单个文件
 - **年份错配防护**：1992 版《阿拉丁》必须胜过 2019 版候选。
 - **港澳台合规**：`香港/台湾/澳门` 归一为 `中国香港/中国台湾/中国澳门`。
 - **海报防盗链**：未下载的海报不写远程 URL，前端走占位图。
+- **服务关闭竞态**：`serve_forever` 自然退出与外部 `shutdown()` 并发调用时不得出现 `NoneType.server_close`。
 
 ## 新增功能时
 
