@@ -9,13 +9,13 @@
 
 # ----------------------------- 影片文件库 -----------------------------------
 library:
-  # 容器内可访问的电影目录（可多个）。群晖 Docker 需在 compose 里把宿主机目录挂载进来。
+  # 容器内可访问的电影目录（可多个）。部署到 Docker 时需在 compose 中把宿主机目录挂载进来。
   paths:
     - /movies
   # 视为视频文件的扩展名（小写比较）
   video_extensions: [".mp4", ".mkv", ".avi", ".rmvb", ".mov", ".wmv", ".flv", ".ts", ".m2ts"]
-  # 扫描时跳过的目录名（相对路径任一层命中即跳过）
-  exclude_dirs: [".workbuddy", ".movie_site", "posters", "movie-vault", "@eaDir", "#recycle", ".git"]
+  # 扫描时跳过的目录名（任意层级命中即跳过）。如另有系统/回收目录可自行加入。
+  exclude_dirs: [".git", ".workbuddy", "posters", "movie-vault"]
   # 启动后立即扫描一次（随后按 scheduler 节奏执行）
   scan_on_start: true
 
@@ -32,9 +32,8 @@ douban:
   sync_my_rating: true
   # 权威 ID 覆盖：片名关键词 -> 豆瓣 subject_id。
   # 用于搜索接口按片名匹配不可靠时手动指定（如老版被新版淹没）。键为文件名包含的子串。
-  id_overrides:
-    "切肤之爱": "1302047"
-    "自杀俱乐部": "3240436"
+  # 示例： "某部老片": "1234567"
+  id_overrides: {}
 
 # ----------------------------- 数据存储 -------------------------------------
 storage:
@@ -93,8 +92,9 @@ network:
   user_agents: []
 
 # ----------------------------- 文件变化通知（可选） --------------------------
-# 群晖等 NAS 可在文件增删后调用 HTTP 钩子主动触发增量同步，从而不必等定时任务。
-# 该能力完全可选：不配置时服务依靠 scheduler 定时扫描，功能不受影响。
+# 外部工具（下载器、文件监控、任务计划等）可在文件增删后调用 HTTP 钩子主动触发
+# 增量同步，从而不必等定时任务。该能力完全可选：不配置时服务依靠 scheduler
+# 定时扫描，功能不受影响。
 notifier:
   enabled: false
   # Webhook 触发路径（POST）。收到后按 debounce_seconds 合并连续通知再同步。

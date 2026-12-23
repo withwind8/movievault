@@ -7,14 +7,14 @@ from __future__ import annotations
 
 import datetime
 import threading
-import time
 from typing import Callable, Optional
 
 from .config import Config
+from .logutil import log as log_line
 
 
 class Scheduler:
-    def __init__(self, cfg: Config, job: Callable[[], None], log=print):
+    def __init__(self, cfg: Config, job: Callable[[], None], log: Optional[Callable[[str], None]] = None):
         sc = cfg.section("scheduler")
         self.enabled = bool(sc.get("enabled", True))
         self.mode = str(sc.get("mode", "interval"))
@@ -22,7 +22,8 @@ class Scheduler:
         self.cron_at = str(sc.get("cron_at", "03:30"))
         self.run_on_start = bool(sc.get("run_on_start", True))
         self.job = job
-        self.log = log
+        # 默认走统一日志（行首带本地时间）；测试或嵌入时可注入自定义回调
+        self.log = log or (lambda msg: log_line("scheduler", msg))
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
 
@@ -41,21 +42,21 @@ class Scheduler:
             self._safe_run()
         while not self._stop.is_set():
             delay = self._next_delay()
-            self.log(f"[scheduler] 下次同步 {delay / 3600:.1f} 小时后")
+            self.log(f"下次同步 {delay / 3600:.1f} 小时后")
             if self._stop.wait(timeout=delay):
                 break
             self._safe_run()
 
     def _safe_run(self) -> None:
         try:
-            self.log(f"[scheduler] 开始同步 {time.strftime('%Y-%m-%d %H:%M:%S')}")
+            self.log("开始同步")
             self.job()
         except Exception as exc:  # noqa: BLE001
-            self.log(f"[scheduler] 同步异常: {exc!r}")
+            self.log(f"同步异常: {exc!r}")
 
     def start(self) -> None:
         if not self.enabled:
-            self.log("[scheduler] 已禁用")
+            self.log("已禁用")
             return
         self._thread = threading.Thread(target=self._loop, name="scheduler", daemon=True)
         self._thread.start()

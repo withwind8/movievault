@@ -28,7 +28,8 @@ pytest tests/test_db.py -v   # 单个文件
 | `test_http_client.py` | 请求节奏、熔断、重试、空结果 vs 网络失败、UA/Referer |
 | `test_douban_service.py` | 指纹变化检测、已看增/删/改评分、零变化零请求、本地匹配、评分刷新 |
 | `test_renderer_server.py` | 数据注入、本地海报优先、API 端点、鉴权 |
-| `test_migrate.py` | 旧 JSON 迁移到 SQLite（文件对齐、海报拷贝、状态继承） |
+| `test_sync.py` | 同步摘要日志（有变化 / 无变化）、同步引擎端到端（mock 网络） |
+| `test_logutil.py` | 日志行格式与本地时间戳 |
 
 ## 关键回归用例
 

@@ -1,17 +1,21 @@
 """同步编排器：把本地扫描、豆瓣同步、海报、网页重建串成一次原子化流程。
 
 提供同步锁（同一时刻只允许一个同步任务运行），供调度器、Web API、通知钩子共用。
+每次同步结束后输出一行摘要日志，简述本次更新了什么。
 """
 from __future__ import annotations
 
+import os
 import threading
+import time
 from dataclasses import dataclass
-from typing import Any, Dict, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from .config import Config
 from .db import Store, now_str
 from .douban_service import DoubanService, SyncReport
 from .http_client import DoubanHTTP
+from .logutil import log as log_line
 from .renderer import Renderer
 from .scanner import diff_files, scan_paths
 
@@ -26,12 +30,14 @@ class SyncEngine:
     """同步入口，线程安全。"""
 
     def __init__(self, cfg: Config, store: Store, http: DoubanHTTP,
-                 douban: DoubanService, renderer: Renderer):
+                 douban: DoubanService, renderer: Renderer,
+                 log: Optional[Callable[[str], None]] = None):
         self.cfg = cfg
         self.store = store
         self.http = http
         self.douban = douban
         self.renderer = renderer
+        self._log_line = log or (lambda msg: log_line("sync", msg))
         self._lock = threading.Lock()
         self._running = False
         self._last_outcome: Optional[SyncOutcome] = None
@@ -51,11 +57,49 @@ class SyncEngine:
             "last_report": self._last_outcome.report.as_dict() if self._last_outcome else None,
         }
 
+    @staticmethod
+    def _brief(items: List[str], limit: int = 3) -> str:
+        """日志里的名称列表：超过 limit 项时截断为「等N项」。"""
+        if len(items) <= limit:
+            return "、".join(items)
+        return "、".join(items[:limit]) + f" 等{len(items)}项"
+
+    def _log_outcome(self, report: SyncReport, elapsed: float, rebuilt: bool, *, ok: bool) -> None:
+        parts: List[str] = []
+        if report.local_added:
+            names = [os.path.basename(p) for p in report.local_added]
+            parts.append(f"本地新增{len(names)}（{self._brief(names)}）")
+        if report.local_removed:
+            names = [os.path.basename(p) for p in report.local_removed]
+            parts.append(f"本地移除{len(names)}（{self._brief(names)}）")
+        if report.watched_added:
+            parts.append(f"已看新增{report.watched_added}（{self._brief(report.watched_added_titles)}）")
+        if report.watched_updated:
+            parts.append(f"已看修改{report.watched_updated}（{self._brief(report.watched_updated_titles)}）")
+        if report.watched_removed:
+            parts.append(f"已看移除{report.watched_removed}（{self._brief(report.watched_removed_titles)}）")
+        if report.ratings_changed:
+            parts.append(f"评分变化{report.ratings_changed}（{self._brief(report.rating_changes)}）")
+        if report.posters_downloaded:
+            parts.append(f"海报新增{report.posters_downloaded}")
+        if rebuilt and parts:
+            parts.append("页面已重建")
+        counts = self.store.counts()
+        head = "同步完成" if ok else "同步失败"
+        detail = "；".join(parts) if parts else "无变化"
+        self._log_line(
+            f"{head}（{elapsed:.1f}s）: {detail} | 本地 {counts['local_files']} 部 / 已看 {counts['watched']} 条"
+        )
+        if report.errors:
+            self._log_line(f"提示 {len(report.errors)} 条: {self._brief(report.errors, 2)}")
+
     def run(self, *, force: bool = False, rebuild: Optional[bool] = None) -> SyncOutcome:
         """执行一次同步。force=True 时强制全量刷新已看与评分。"""
         if not self._lock.acquire(blocking=False):
             return SyncOutcome(ok=False, report=SyncReport(errors=["同步正在进行中"]))
         self._running = True
+        t0 = time.monotonic()
+        rebuilt = False
         report = SyncReport(started_at=now_str())
         try:
             lib = self.cfg.section("library")
@@ -87,6 +131,7 @@ class SyncEngine:
                 do_rebuild = bool(self.cfg.section("scheduler").get("rebuild_after_sync", True))
             if do_rebuild:
                 self.renderer.render()
+                rebuilt = True
 
             self.store.set_states({
                 "last_sync": now_str(),
@@ -95,12 +140,14 @@ class SyncEngine:
             report.finished_at = now_str()
             outcome = SyncOutcome(ok=True, report=report)
             self._last_outcome = outcome
+            self._log_outcome(report, time.monotonic() - t0, rebuilt, ok=True)
             return outcome
         except Exception as exc:  # noqa: BLE001 - 保证任何异常都记录且不锁死
             report.errors.append(f"同步异常: {exc!r}")
             report.finished_at = now_str()
             outcome = SyncOutcome(ok=False, report=report)
             self._last_outcome = outcome
+            self._log_outcome(report, time.monotonic() - t0, rebuilt, ok=False)
             return outcome
         finally:
             self._running = False

@@ -1,8 +1,8 @@
-# MovieVault · 私人电影库服务
+# MovieVault · 个人电影库服务
 
-一个可部署在 NAS（群晖）Docker 中的轻量服务：自动扫描本地影片文件、同步豆瓣观影记录，生成并托管一个**美观、可多维筛选**的电影网页，并按配置的节奏**增量更新**。
+一个轻量的自托管服务：自动扫描本地影片文件、同步豆瓣观影记录，生成并托管一个**美观、可多维筛选**的电影网页，并按配置的节奏**增量更新**。
 
-它把原来的「散落脚本 + 手工运行」升级为「一个服务 + 一份配置 + 一条命令」，数据用 SQLite 统一管理，海报落地到本地，离线也能浏览。
+部署方式与平台无关：任意能运行 Docker 的机器（Linux 小主机、服务器、NAS 等）均可；也可直接用 Python 运行。
 
 ---
 
@@ -12,12 +12,14 @@
 - 🎬 **豆瓣观影记录**：按账号 UID 拉取「已看」电影，含我的评分、观看日期、短评。
 - 🔖 **双标记**：每部片标记「已看 / 本地可看」，可组合筛选。
 - 🔍 **多维筛选**：评分、年代、国家、语言、类型、观看状态、片源；关键词搜索；多种排序。
+- 📱 **移动端友好**：筛选面板可折叠；向下滚动自动隐藏工具栏，留出浏览面积。
 - ⚙️ **高度可配置**：文件库路径、豆瓣账号、调度节奏、反爬参数、Web 端口、通知钩子全部可配；支持环境变量覆盖。
 - 🔄 **增量更新**：本地增删、已看增删改、豆瓣评分变化都能检测；无变化时几乎零网络请求。
+- 📝 **清晰的同步日志**：每轮同步输出一行摘要，说明本次更新了哪些影片/记录/评分/海报。
 - 🛡️ **反爬治理**：UA 轮换、请求节奏、指数退避、熔断冷却、随机参数、失败不落盘。
 - 🖼️ **海报本地化**：下载到数据卷，服务直接托管，规避豆瓣图片防盗链。
-- 🔔 **可选文件变化通知**：提供 Webhook 端点，NAS 可在文件变动时主动触发同步（不依赖，定时扫描始终兜底）。
-- 🧪 **充分测试**：覆盖配置、解析、匹配、存储、增量同步、渲染、API、迁移；网络全部 mock。
+- 🔔 **可选文件变化通知**：提供 Webhook 端点，外部工具可在文件变动时主动触发同步（不依赖，定时扫描始终兜底）。
+- 🧪 **充分测试**：覆盖配置、解析、匹配、存储、增量同步、渲染、API、日志；网络全部 mock。
 
 ---
 
@@ -31,25 +33,22 @@ python -m pip install -r requirements-dev.txt
 cp config.example.yaml config.yaml
 # 编辑 config.yaml：设置 library.paths、douban.user_id
 
-# 首次：从旧项目迁移数据（可选，避免重新抓取）
-python -m app migrate --site "/path/to/your/movies/.movie_site"
-
 # 启动服务（Web + 定时调度）
 python -m app serve
 # 打开 http://localhost:8080
 ```
 
-### 2. Docker / 群晖部署
+### 2. Docker 部署
 
 ```bash
 cp config.example.yaml config.yaml
 cp .env.example .env
-# 编辑 config.yaml（library.paths=/movies）与 .env（路径改成群晖真实路径）
+# 编辑 config.yaml（library.paths=/movies）与 .env（宿主机影片目录、数据目录）
 docker compose up -d --build
-# 打开 http://<群晖IP>:8080
+# 打开 http://<主机IP>:8080
 ```
 
-详细步骤（含群晖 Container Manager 图形界面操作）见 [`docs/DEPLOY.md`](docs/DEPLOY.md)。
+详细步骤见 [`docs/DEPLOY.md`](docs/DEPLOY.md)（文末附 NAS 容器管理器的可选说明）。
 
 ---
 
@@ -62,7 +61,6 @@ docker compose up -d --build
 | `python -m app sync --force` | 强制全量刷新已看记录与评分 |
 | `python -m app check` | 只检测本地文件增删（不联网、不改动） |
 | `python -m app render` | 只用现有数据重建网页（零网络） |
-| `python -m app migrate --site DIR` | 从旧版 `.movie_site` 迁移数据 |
 | `python -m app init-config` | 生成 `config.yaml` 示例 |
 
 所有命令都可用 `--config PATH` 指定配置文件，或用 `MOVIEVAULT_CONFIG` 环境变量。
@@ -80,6 +78,8 @@ docker compose up -d --build
 | GET | `/api/health` | 健康检查 |
 | POST | `/api/sync` | 手动触发同步（`{"force": true}` 可强制；需 `X-Api-Token`） |
 | POST | `/api/notify` | 文件变化通知钩子（需开启 notifier） |
+
+> 除 `POST /api/sync` 与可选的 `/api/notify` 外，其余端点为公开只读。**如要暴露到公网，请先阅读 [`docs/DEPLOY.md`](docs/DEPLOY.md) 的「安全提示」**——建议置于 HTTPS 反向代理与访问鉴权之后，不要直接暴露 8080 端口。
 
 ---
 
@@ -128,9 +128,8 @@ pytest
 
 - [构建说明](docs/BUILD.md)
 - [测试说明](docs/TEST.md)
-- [部署到群晖 NAS](docs/DEPLOY.md)
+- [部署指南](docs/DEPLOY.md)
 - [配置参考](docs/CONFIG.md)
-- [从旧脚本迁移](docs/MIGRATION.md)
 
 ---
 

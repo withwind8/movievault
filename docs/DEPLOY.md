@@ -1,26 +1,19 @@
-# 部署到群晖 NAS（Docker / Container Manager）
+# 部署指南
 
-本文面向群晖 DSM 7.x（Container Manager）与 DSM 6.x（Docker 套件）。服务本身与平台无关，也可部署到任意 Docker 主机。
+MovieVault 是一个标准的 Docker 服务，可部署在任意支持 Docker 的主机（Linux 服务器、迷你主机、NAS 等）。下面以 Docker Compose 为主线，文末附 NAS 容器管理器（如群晖 Container Manager）的可选操作。
 
 ## 一、准备
 
-1. 确认影片目录的宿主机路径，例如 `/volume1/movies`（在 DSM 文件站中看到的路径）。
-2. 确认豆瓣账号数字 UID（个人主页 URL 里 `/people/YOUR_DOUBAN_UID/` 的数字）。
-3. 在本机（或任意可 ssh 的机器）准备好本项目文件。
+1. 宿主机上的电影目录路径，例如 `/srv/movies`（部署时挂载到容器内 `/movies`）。
+2. 豆瓣账号数字 UID（个人主页 URL 里 `/people/YOUR_DOUBAN_UID/` 的数字）。
+3. 已安装 Docker（20.10+）与 Docker Compose（v2 的 `docker compose` 或独立 `docker-compose`）。
 
-## 二、上传项目
+## 二、配置
 
-把整个 `movie-vault/` 目录上传到群晖，例如 `/volume1/docker/movievault/`。
-
-```bash
-# 或用 scp
-scp -r movie-vault/ <user>@<nas-ip>:/volume1/docker/movievault/
-```
-
-## 三、配置
+把项目目录放到宿主机，例如 `/opt/movievault`：
 
 ```bash
-cd /volume1/docker/movievault
+cd movievault
 cp config.example.yaml config.yaml
 cp .env.example .env
 ```
@@ -34,76 +27,47 @@ douban:
   user_id: "YOUR_DOUBAN_UID"
   nickname: "你的昵称"
 server:
-  api_token: "一个随机字符串"   # 保护 /api/sync
+  api_token: "一个随机字符串"   # 保护 POST /api/sync（强烈建议设置）
 ```
 
 编辑 `.env`：
 
 ```env
 MOVIELIB_HOST_PORT=8080
+MOVIELIB_CONFIG=./config.yaml
 MOVIELIB_DATA=./data
-MOVIELIB_MEDIA=/volume1/movies   # 群晖上电影的真实路径
+MOVIELIB_MEDIA=/srv/movies     # 宿主机上的电影目录（改成你的真实路径）
 ```
 
-> 权限提示：Docker 容器以 `root` 运行读取 `/volume1/movies` 一般没问题；若遇到权限问题，确认该共享文件夹对 Docker 用户可读。
+> 权限提示：容器以 root 读取挂载目录；若出现读不到文件，确认宿主机上该目录对 Docker 可读。
 
-## 四、启动
-
-### 方式 A：命令行（ssh 到群晖）
+## 三、启动
 
 ```bash
-cd /volume1/docker/movievault
-sudo docker compose up -d --build
-sudo docker compose logs -f movievault
+docker compose up -d --build
+docker compose logs -f movievault
 ```
 
-### 方式 B：Container Manager 图形界面
+首次启动若 `run_on_start=true`，会自动执行一次同步（本地扫描 + 豆瓣已看 + 海报下载）。首次全量海报下载可能需要几分钟，之后增量很快。
 
-1. 打开 Container Manager → **项目** → **新增**。
-2. 项目路径选 `/volume1/docker/movievault`。
-3. 来源选「使用现有的 docker-compose.yml」。
-4. 填项目名（如 `movievault`），下一步 → 完成，等待构建与启动。
-5. 容器运行后，在「容器」中可见 `movievault`，状态为运行中。
-
-## 五、访问
-
-浏览器打开：
-
-```
-http://<群晖IP>:8080
-```
-
-首次启动若 `run_on_start=true`，会自动执行一次同步（本地扫描 + 豆瓣已看 + 海报下载）。首次全量海报下载可能几分钟，之后增量很快。
-
-查看同步状态：
+## 四、验证
 
 ```bash
-curl http://<群晖IP>:8080/api/status
+curl http://127.0.0.1:8080/api/health     # {"ok": true, "running": false}
+curl http://127.0.0.1:8080/api/status     # 同步状态与统计
 ```
 
-## 六、从旧项目迁移（重要）
+浏览器打开 `http://<主机IP>:8080`。
 
-如果你已有旧版 `.movie_site/` 数据（海报、已看记录），先迁移再启动，避免重复抓取：
+## 五、更新节奏
 
-```bash
-docker compose run --rm movievault \
-  python -m app migrate --site /movies/.movie_site
-```
-
-> 迁移时旧 `posters/` 目录需在 `--site` 的同级（即 `/movies/posters/`）。迁移器会拷贝海报到数据卷。等价于在宿主机运行：
-> `python -m app migrate --site /path/to/your/movies/.movie_site`
-
-迁移完成后正常 `docker compose up -d` 即可。
-
-## 七、更新节奏
-
-默认每 6 小时增量同步一次。可改 `config.yaml`：
+默认每 6 小时增量同步一次（已看记录无变化时几乎零网络请求）。可在 `config.yaml` 调整：
 
 ```yaml
 scheduler:
   mode: cron
-  cron_at: "03:30"      # 每天凌晨 3:30
-  interval_hours: 6
+  cron_at: "03:30"       # 每天凌晨 3:30（容器本地时间，默认 TZ=Asia/Shanghai）
+  interval_hours: 6      # mode=interval 时生效
 ```
 
 改完重启容器生效：`docker compose restart movievault`。
@@ -111,12 +75,21 @@ scheduler:
 也可手动触发（需 token）：
 
 ```bash
-curl -X POST http://<群晖IP>:8080/api/sync \
+curl -X POST http://<主机IP>:8080/api/sync \
   -H "X-Api-Token: 你的token" \
   -H "Content-Type: application/json" -d '{}'
 ```
 
-## 八、可选：文件变化主动通知
+每次同步结束，日志会输出一行摘要，例如：
+
+```
+[2026-12-23 13:00:00] [scheduler] 开始同步
+[2026-12-23 13:00:02] [sync] 同步完成（2.1s）: 本地新增1（新片.mp4）；已看新增2（片A、片B）；评分变化1（片C 7.1→7.2）；海报新增2；页面已重建 | 本地 209 部 / 已看 1597 条
+```
+
+无变化时显示 `无变化 | 本地 ... 部 / 已看 ... 条`。
+
+## 六、可选：文件变化通知
 
 若希望影片增删后**立即**更新（不必等定时），可启用 Webhook：
 
@@ -126,33 +99,58 @@ notifier:
   notify_token: "另一个随机串"
 ```
 
-在群晖「任务计划」中新建一个「用户定义的脚本」，在影片增删后执行：
+由文件监控/下载器/任务计划等外部工具在影片变动后调用：
 
 ```bash
-curl -X POST http://localhost:8080/api/notify \
+curl -X POST http://<主机IP>:8080/api/notify \
   -H "X-Notify-Token: 另一个随机串"
 ```
 
-服务收到后会在 `debounce_seconds` 窗口内合并通知，触发一次增量同步。这是**可选增强**——即便不配置，定时扫描仍会照常工作。
+服务收到后会在 `debounce_seconds` 窗口内合并连续通知，再触发一次增量同步。这是**可选增强**——不配置时定时扫描照常工作。
 
-> 群晖部分套件/第三方工具也支持 webhook 或事件触发，理论上只要能发 HTTP POST 到 `/api/notify` 即可。具体的文件删除通知能力取决于你的群晖版本与套件，本服务不依赖它。
-
-## 九、数据与备份
+## 七、数据与备份
 
 - SQLite 元数据：`./data/library.db`（WAL 模式，另有 `-wal`/`-shm` 文件）。
-- 海报：`./data/posters/*.webp`。
-- 备份：停掉容器后打包 `./data/` 即可。恢复时放回原路径。
+- 海报：`./data/posters/*.webp`；渲染页面：`./data/index.html`。
+- 备份：停掉容器后打包 `./data/` 即可；恢复时放回原路径。
 
-## 十、常见问题
+## 八、常见问题
 
 **Q：页面能打开但没有豆瓣数据？**
-A：检查 `douban.user_id` 是否正确、`douban.enabled` 是否为 true；看 `docker compose logs` 是否有网络错误。国内网络若被限流，调大 `network.request_delay` 与 `circuit_cooldown`。
+A：检查 `douban.user_id` 是否正确、`douban.enabled` 是否为 true；看 `docker compose logs` 中的同步摘要与提示。被限流时调大 `network.request_delay` 与 `circuit_cooldown`。
 
 **Q：海报显示不出来？**
-A：首次同步会下载海报；确认 `./data/posters/` 有文件、`/api/movies` 返回里 `cover` 以 `/posters/` 开头。
+A：首次同步会下载海报；确认 `./data/posters/` 有文件、`/api/movies` 返回的 `cover` 以 `/posters/` 开头。
 
 **Q：端口冲突？**
-A：改 `.env` 里的 `MOVIELIB_HOST_PORT`（冒号左侧），如 `8081`。
+A：改 `.env` 的 `MOVIELIB_HOST_PORT`（冒号左侧），如 `8081`。
 
 **Q：换了电影目录路径？**
 A：同步改 `config.yaml` 的 `library.paths` 与 `.env` 的 `MOVIELIB_MEDIA`，重启后会自动检测增删。
+
+**Q：容器日志的时间列和日志内容里的时间差 8 小时？**
+A：容器内时区由 `TZ`（默认 `Asia/Shanghai`）决定，日志内容的时间是对的。Docker 引擎记录的时间戳本身是 UTC，部分容器管理界面（如群晖 Container Manager）会直接把 UTC 时间列展示出来，于是看起来早 8 小时；这属于界面展示行为，无法由容器内配置更改。**请以每行日志开头的本地时间为准**：
+
+```
+[2026-12-23 13:00:00] [sync] ...
+```
+
+## 九、安全提示（公网暴露前必读）
+
+默认只有 `POST /api/sync` 与可选的 `POST /api/notify` 需要 token，其余为公开只读：
+
+- `GET /`、`GET /api/movies`、`GET /posters/*` 会公开**整个电影库与观影记录**（片名、评分、观看日期、我的评分/短评、本地文件名）；
+- `GET /api/status` 会返回同步状态、统计，以及最近一次同步的摘要（含新增/移除的相对文件名、报错信息）；
+- `POST /api/sync` 若 `server.api_token` 为空则**任何人可触发**，反复调用会导致大量抓取豆瓣、可能被限流甚至封 IP；
+- `POST /api/notify` 若启用且 `notify_token` 为空同样可被随意触发（有 debounce，但仍可被反复利用）。
+
+若必须暴露到公网，建议：置于 HTTPS 反向代理之后并加访问认证（Basic Auth / SSO / 仅 VPN 访问）；为 `server.api_token` 与 `notifier.notify_token` 设置足够长的随机串；关闭不需要的 `/api/notify`；限制来源 IP 与请求频率；不要直接映射 8080 到公网。
+
+## 十、可选：NAS 容器管理器（如群晖 Container Manager）
+
+如果使用带容器管理界面的 NAS，可选按以下方式部署（与上面的 Docker 思路一致）：
+
+1. 把项目目录上传到 NAS 共享目录，如 `/volume1/docker/movievault`。
+2. 在其中准备好 `config.yaml` 与 `.env`，并把 `.env` 的 `MOVIELIB_MEDIA` 改成 NAS 上电影目录的真实路径（如 `/volume1/movies`）。
+3. 打开 Container Manager → 项目 → 新增 → 选择该目录 → 使用现有的 `docker-compose.yml` → 创建并启动。
+4. 若 NAS 的容器日志界面出现上面提到的 8 小时时间列偏移，请看日志行内的本地时间。

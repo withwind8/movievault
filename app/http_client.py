@@ -77,7 +77,7 @@ class DoubanHTTP:
         self._lock = threading.RLock()
         self._empty_streak = 0
         self._last_request = 0.0
-        # 生产环境建议保留证书校验；关闭仅用于某些群晖容器缺 CA 的场景。
+        # 生产环境建议保留证书校验；关闭仅用于部分精简容器缺少 CA 证书的场景。
         self._ctx = ssl.create_default_context()
         if str(os.environ.get("MOVIEVAULT_INSECURE_SSL", "")).lower() in ("1", "true", "yes"):
             self._ctx.check_hostname = False

@@ -13,6 +13,7 @@
 """
 from __future__ import annotations
 
+import hmac
 import json
 import mimetypes
 import os
@@ -24,6 +25,7 @@ from typing import Any, Dict, Optional
 from urllib.parse import urlparse
 
 from .config import Config
+from .logutil import log as log_line
 from .renderer import Renderer
 from .sync import SyncEngine
 
@@ -65,7 +67,7 @@ class WebServer:
         self._Handler = Handler
 
     def _log(self, msg: str) -> None:
-        print(f"[web] {msg}", flush=True)
+        log_line("web", msg)
 
     def _send(self, h: "BaseHTTPRequestHandler", code: int, body: bytes,
               ctype: str = "text/html; charset=utf-8", extra: Optional[Dict[str, str]] = None) -> None:
@@ -85,7 +87,8 @@ class WebServer:
     def _authorized(self, h: "BaseHTTPRequestHandler") -> bool:
         if not self.api_token:
             return True
-        return h.headers.get("X-Api-Token") == self.api_token
+        provided = h.headers.get("X-Api-Token", "") or ""
+        return hmac.compare_digest(provided, self.api_token)
 
     def handle_get(self, h: "BaseHTTPRequestHandler") -> None:
         path = urlparse(h.path).path
@@ -114,13 +117,18 @@ class WebServer:
             else:
                 self._send(h, 404, b"not found", "text/plain")
         except Exception as exc:  # noqa: BLE001
-            self._json(h, 500, {"error": repr(exc)})
+            # 细节只写日志，不返回给客户端（避免泄露内部路径/异常信息）
+            self._log(f"GET {path} 处理失败: {exc!r}")
+            self._json(h, 500, {"error": "internal error"})
 
     def handle_post(self, h: "BaseHTTPRequestHandler") -> None:
         path = urlparse(h.path).path
         try:
-            length = int(h.headers.get("Content-Length", 0))
-            body = h.rfile.read(length) if length else b""
+            length = int(h.headers.get("Content-Length", 0) or 0)
+            if length > 65536:
+                self._json(h, 413, {"error": "payload too large"})
+                return
+            body = h.rfile.read(length) if length > 0 else b""
             payload: Dict[str, Any] = {}
             if body:
                 try:
@@ -135,7 +143,9 @@ class WebServer:
                 outcome = self.engine.run(force=force)
                 self._json(h, 200 if outcome.ok else 500, outcome.report.as_dict())
             elif path == "/api/notify" and self.notify_enabled:
-                if self.notify_token and h.headers.get("X-Notify-Token") != self.notify_token:
+                if self.notify_token and not hmac.compare_digest(
+                    h.headers.get("X-Notify-Token", "") or "", self.notify_token
+                ):
                     self._json(h, 401, {"error": "unauthorized"})
                     return
                 self._schedule_notify()
@@ -143,7 +153,8 @@ class WebServer:
             else:
                 self._send(h, 404, b"not found", "text/plain")
         except Exception as exc:  # noqa: BLE001
-            self._json(h, 500, {"error": repr(exc)})
+            self._log(f"POST {path} 处理失败: {exc!r}")
+            self._json(h, 500, {"error": "internal error"})
 
     def _schedule_notify(self) -> None:
         """合并短时间内的多次文件变化通知，只触发一次同步。"""

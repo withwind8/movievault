@@ -23,7 +23,7 @@
 | --- | --- | --- |
 | `paths` | `[/movies]` | 容器内可访问的电影目录，可多个。Docker 需挂载对应宿主机目录 |
 | `video_extensions` | 常见视频后缀 | 视为视频文件的扩展名 |
-| `exclude_dirs` | `.workbuddy,.movie_site,posters,...` | 任意层级命中即跳过该目录 |
+| `exclude_dirs` | `.git,.workbuddy,posters,movie-vault` | 任意层级命中即跳过该目录（可按需加入系统/回收目录） |
 | `scan_on_start` | `true` | 启动后立即扫描（随后按调度节奏） |
 
 ## douban（豆瓣账号）
@@ -57,7 +57,7 @@
 | `port` | `8080` | 监听端口 |
 | `page_title` | 私人电影库 | 页面标题 |
 | `page_subtitle` | 空（自动生成） | 页面副标题 |
-| `api_token` | 空 | 设置后 `/api/sync` 需带 `X-Api-Token` 头 |
+| `api_token` | 空 | 设置后 `POST /api/sync` 需带 `X-Api-Token` 头（建议设置，尤其暴露到局域网以外时） |
 | `public_base_url` | 空 | 对外 URL（仅日志/通知回显） |
 
 ## scheduler（定时调度）
@@ -97,7 +97,7 @@
 | `debounce_seconds` | `8` | 连续通知合并窗口（秒） |
 | `notify_token` | 空 | 设置后需 `X-Notify-Token` 头校验 |
 
-该能力是**可选增强**： NAS 可在文件增删后 POST 该端点，触发即时增量同步；不开通也不影响定时扫描。
+该能力是**可选增强**：外部工具（文件监控、任务计划等）可在文件增删后 POST 该端点，触发即时增量同步；不开通也不影响定时扫描。
 
 ## logging
 

@@ -3,7 +3,7 @@
 ## 环境要求
 
 - **本地开发**：Python 3.10+（推荐 3.11），pip。
-- **Docker 构建**：Docker 20.10+ 或群晖 Container Manager；镜像基于 `python:3.11-slim`，支持 amd64 / arm64。
+- **Docker 构建**：Docker 20.10+（或兼容的容器构建工具）；镜像基于 `python:3.11-slim`，支持 amd64 / arm64。
 - **运行时依赖**：仅 PyYAML（配置解析）；其余全部是 Python 标准库。
 
 ## 依赖安装
@@ -21,7 +21,7 @@ python -m pip install -r requirements-dev.txt        # 含 pytest
 # 本机构建
 docker build -t movievault:latest .
 
-# 指定平台（如在 x86 上构建群晖 ARM 镜像，需 buildx）
+# 指定平台（如在 x86 上构建 ARM 设备镜像，需 buildx）
 docker buildx build --platform linux/arm64 -t movievault:arm64 --load .
 
 # 用 compose 构建并启动
@@ -47,7 +47,7 @@ movie-vault/
 │   ├── renderer.py        网页渲染
 │   ├── server.py          Web 服务与 API
 │   ├── scheduler.py       定时调度
-│   ├── migrate.py         旧数据迁移
+│   ├── logutil.py         统一日志输出（带本地时间）
 │   └── templates/index.html
 ├── tests/                 自动化测试
 ├── docs/                  文档

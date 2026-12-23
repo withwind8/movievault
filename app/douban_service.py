@@ -43,9 +43,14 @@ class SyncReport:
     watched_changed: bool = False
     watched_count: int = 0
     watched_added: int = 0
+    watched_updated: int = 0
     watched_removed: int = 0
+    watched_added_titles: List[str] = field(default_factory=list)
+    watched_updated_titles: List[str] = field(default_factory=list)
+    watched_removed_titles: List[str] = field(default_factory=list)
     ratings_refreshed: int = 0
     ratings_changed: int = 0
+    rating_changes: List[str] = field(default_factory=list)
     posters_downloaded: int = 0
     errors: List[str] = field(default_factory=list)
 
@@ -199,6 +204,10 @@ class DoubanService:
 
         new_sids = set(records) - set(old_map)
         gone_sids = set(old_map) - set(records)
+        updated_sids = {
+            sid for sid in set(records) & set(old_map)
+            if records[sid].fingerprint()[1:] != old_map[sid]
+        }
 
         # 抓取完整性守卫：分页过程中若遇限流/网络中断，可能只抓到前几页。
         # 此时绝不能把"没抓到"误判为"用户删除了"，否则会清空大量已看记录。
@@ -212,6 +221,12 @@ class DoubanService:
             )
             gone_sids = set()
 
+        def _title_of(sid: str) -> str:
+            if sid in records and records[sid].title:
+                return records[sid].title
+            mov = self.store.get_movie(sid)
+            return (mov.title if mov and mov.title else sid)
+
         self.store.upsert_watched_many(records.values())
         self.store.upsert_movies(movies.values())
         if gone_sids:
@@ -224,7 +239,13 @@ class DoubanService:
         })
         report.watched_count = len(records)
         report.watched_added = len(new_sids)
+        report.watched_updated = len(updated_sids)
         report.watched_removed = len(gone_sids)
+        report.watched_added_titles = sorted(_title_of(s) for s in new_sids)
+        report.watched_updated_titles = sorted(
+            records[s].title or _title_of(s) for s in updated_sids
+        )
+        report.watched_removed_titles = sorted(_title_of(s) for s in gone_sids)
 
     # ---------------------------- 本地影片 --------------------------------
     def match_local(self, lf: LocalFile, report: SyncReport) -> None:
@@ -303,6 +324,8 @@ class DoubanService:
                     if m:
                         if m.rating != nr:
                             changed += 1
+                            old = "无" if m.rating is None else f"{m.rating:g}"
+                            report.rating_changes.append(f"{m.title or sid} {old}→{nr:g}")
                         m.rating = nr
                         rc = sub.get("rating") or {}
                         if isinstance(rc, dict):

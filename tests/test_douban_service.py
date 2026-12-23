@@ -78,6 +78,9 @@ def test_sync_watched_detects_add_and_rating_change(cfg, store, fake_http):
     svc.sync_watched(rep)
     assert rep.watched_changed is True
     assert rep.watched_added == 1
+    assert rep.watched_updated == 1
+    assert rep.watched_added_titles == ["片2"]
+    assert rep.watched_updated_titles == ["片1"]
     assert store.get_movie("1").rating == 8.0  # 电影元数据不变
     assert store.all_watched()[0].subject_id in {"1", "2"}
     assert store.watched_fingerprints()["1"][0] == 5  # 我的星级已更新
@@ -115,7 +118,7 @@ def test_match_local_with_override(cfg, store, fake_http):
 
 def test_refresh_ratings_only_local_only(cfg, store, fake_http):
     cfg.section("douban")["enabled"] = True
-    store.upsert_movie(__import__("app").models.Movie(subject_id="1", rating=8.0))
+    store.upsert_movie(__import__("app").models.Movie(subject_id="1", title="片一", rating=8.0))
     store.upsert_movie(__import__("app").models.Movie(subject_id="2", rating=7.0))
     store.upsert_local_file(__import__("app").models.LocalFile(path="a.mp4", subject_id="1"))
     store.upsert_local_file(__import__("app").models.LocalFile(path="b.mp4", subject_id="2"))
@@ -125,6 +128,8 @@ def test_refresh_ratings_only_local_only(cfg, store, fake_http):
     rep = SyncReport()
     svc.refresh_ratings(rep, force=True)
     assert rep.ratings_refreshed == 1  # 只刷本地独占的"1"
+    assert rep.ratings_changed == 1
+    assert "片一 8→8.5" in rep.rating_changes
     assert store.get_movie("1").rating == 8.5
     assert ("abstract", "2") not in http.calls
 

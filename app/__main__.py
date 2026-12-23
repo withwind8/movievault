@@ -5,7 +5,6 @@
   sync [--force]       执行一次同步后退出
   check                只检测本地文件增删（不联网、不改动）
   render               只用现有数据重建网页（零网络）
-  migrate --site DIR   从旧版 .movie_site 迁移数据到 SQLite
   init-config          生成 config.example.yaml 的副本 config.yaml
 """
 from __future__ import annotations
@@ -104,15 +103,6 @@ def cmd_render(cfg: Config) -> int:
     return 0
 
 
-def cmd_migrate(cfg: Config, site: str) -> int:
-    from .migrate import migrate
-    store, douban, _, _ = build_app(cfg)
-    stats = migrate(site, store, cfg.section("storage").get("poster_dir", "/data/posters"))
-    print(json.dumps(stats, ensure_ascii=False, indent=2))
-    store.close()
-    return 0
-
-
 def cmd_init_config() -> int:
     src = Path(__file__).parent.parent / "config.example.yaml"
     dst = Path("config.yaml")
@@ -133,8 +123,6 @@ def main(argv: list[str] | None = None) -> int:
     p_sync.add_argument("--force", action="store_true", help="强制全量刷新已看与评分")
     sub.add_parser("check", help="只检测本地文件增删（不联网）")
     sub.add_parser("render", help="只用现有数据重建网页")
-    p_mig = sub.add_parser("migrate", help="从旧版 .movie_site 迁移")
-    p_mig.add_argument("--site", required=True, help="旧 .movie_site 目录路径")
     sub.add_parser("init-config", help="生成 config.yaml 示例")
     args = parser.parse_args(argv)
     cmd = args.command or "serve"
@@ -147,7 +135,6 @@ def main(argv: list[str] | None = None) -> int:
         "sync": lambda: cmd_sync(cfg, getattr(args, "force", False)),
         "check": lambda: cmd_check(cfg),
         "render": lambda: cmd_render(cfg),
-        "migrate": lambda: cmd_migrate(cfg, args.site),
     }[cmd]()
 
 

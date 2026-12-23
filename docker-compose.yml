@@ -1,9 +1,9 @@
 # =============================================================================
-# docker-compose.yml —— 群晖 Container Manager / Docker Compose 部署模板
+# docker-compose.yml —— MovieVault 部署模板（任意 Docker 主机 / Docker Compose）
 # 使用前：
 #   1. 复制 config.example.yaml 为 config.yaml 并按实际情况修改（尤其 library.paths）
-#   2. 复制 .env.example 为 .env，把路径改成群晖上的真实路径
-#   3. 群晖 Container Manager 可直接导入本文件作为项目
+#   2. 复制 .env.example 为 .env，把 MOVIELIB_MEDIA 改成宿主机上的电影目录
+#   3. 如使用容器管理器（NAS 套件等）也可直接导入本文件
 # =============================================================================
 services:
   movievault:
@@ -20,7 +20,7 @@ services:
       # 持久化数据：SQLite 元数据 + 海报（务必挂载，否则重建容器丢数据）
       - "${MOVIELIB_DATA:-./data}:/data"
       # 电影文件库（只读挂载，容器内的 /movies 应与 config.yaml 的 library.paths 一致）
-      - "${MOVIELIB_MEDIA:-/volume1/movies}:/movies:ro"
+      - "${MOVIELIB_MEDIA:-/movies}:/movies:ro"
     environment:
       TZ: Asia/Shanghai
       # 用环境变量覆盖敏感项/易变项，避免改配置文件（可选，优先级高于 config.yaml）

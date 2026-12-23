@@ -2,7 +2,7 @@
 
 设计要点：
 - 单一配置文件 config.yaml（YAML），提供合理默认值，用户只需覆盖关心的项。
-- 支持环境变量覆盖，适配 Docker/群晖：任意配置项可用 ``MOVIEVAULT_`` 前缀 +
+- 支持环境变量覆盖，适配 Docker 与各类容器/主机：任意配置项可用 ``MOVIEVAULT_`` 前缀 +
   下划线大写路径覆盖，例如 ``MOVIEVAULT_SERVER_PORT``、``MOVIEVAULT_DOUBAN_USER_ID``。
 - 路径类配置支持 ``~`` 展开与环境变量插值 ``${VAR}``。
 - 只依赖 PyYAML（缺失时给出清晰错误）；其余全部使用标准库。
@@ -38,7 +38,7 @@ DEFAULTS: Dict[str, Any] = {
     "library": {
         "paths": ["/movies"],
         "video_extensions": [".mp4", ".mkv", ".avi", ".rmvb", ".mov", ".wmv", ".flv", ".ts", ".m2ts"],
-        "exclude_dirs": [".workbuddy", ".movie_site", "posters", "movie-vault", "@eaDir", "#recycle", ".git"],
+        "exclude_dirs": [".git", ".workbuddy", "posters", "movie-vault"],
         "scan_on_start": True,
     },
     "douban": {
