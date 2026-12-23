@@ -14,7 +14,7 @@ pytest tests/test_db.py -v   # 单个文件
 
 | 项目 | 结果 |
 | --- | --- |
-| 测试总数 | **125 passed, 1 skipped**（跳过项为 Windows 本地无法创建符号链接的用例，Linux CI 会实际执行） |
+| 测试总数 | **126 passed, 1 skipped**（跳过项为 Windows 本地无法创建符号链接的用例，Linux CI 会实际执行） |
 | 覆盖率 | **81%**（2023 语句 / 386 未覆盖） |
 | 执行环境 | Python 3.13 本地实测；CI 使用 Python 3.11；前端冒烟用例需本机有 `node`（无则自动 skip） |
 | 命令 | `pytest -q --cov=app --cov-report=term-missing` |
@@ -39,7 +39,7 @@ pytest tests/test_db.py -v   # 单个文件
 
 每次 push / PR 由 `.github/workflows/ci.yml` 自动执行上述命令，覆盖率报告以 Artifact 和 Step Summary 形式保留。
 
-**CI 验证（2026-12-23，run `51358851468`，commit `b3161af`）**：`Pytest + Coverage`（**126 passed，81% coverage**，Linux 下符号链接用例实际执行）与 `Build & Push Image` 均 `success`，新镜像已推送 GHCR（`latest`、`master`、`sha-b3161af`）。
+**CI 验证（2026-12-23，run `51369263107`，commit `635ba77`）**：`Pytest + Coverage`（**127 passed，81% coverage**，Linux 下符号链接用例实际执行）与 `Build & Push Image` 均 `success`，新镜像已推送 GHCR（`latest`、`master`、`sha-635ba77`）。
 
 ## 测试哲学
 
