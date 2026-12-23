@@ -39,7 +39,7 @@ pytest tests/test_db.py -v   # 单个文件
 
 每次 push / PR 由 `.github/workflows/ci.yml` 自动执行上述命令，覆盖率报告以 Artifact 和 Step Summary 形式保留。
 
-**CI 验证（待本轮推送后更新）**：本轮新增播放器/登录鉴权后，CI 运行结果以 GitHub Actions 为准，推送后回填 run 记录。
+**CI 验证（2026-12-23，run `51358851468`，commit `b3161af`）**：`Pytest + Coverage`（**126 passed，81% coverage**，Linux 下符号链接用例实际执行）与 `Build & Push Image` 均 `success`，新镜像已推送 GHCR（`latest`、`master`、`sha-b3161af`）。
 
 ## 测试哲学
 
