@@ -21,7 +21,8 @@ def template(tmp_path, monkeypatch):
     tpl = tmp_path / "index.html"
     tpl.write_text(
         "<title>__PAGE_TITLE__</title><h1>__PAGE_SUBTITLE__</h1>"
-        "<script>const MOVIES = __MOVIES_JSON__;</script>", encoding="utf-8",
+        "<script>const AUTH_ENABLED = __AUTH_ENABLED__;\nconst MOVIES = __MOVIES_JSON__;</script>",
+        encoding="utf-8",
     )
     monkeypatch.setenv("MOVIEVAULT_TEMPLATE", str(tpl))
     return tpl
@@ -52,6 +53,34 @@ def test_render_uses_local_poster_only(cfg, store, template):
     r = make_renderer(cfg, store, template)
     data = json.loads(r.data_json())
     assert data[0]["cover"] == ""  # 未下载 -> 不用远程地址（防盗链）
+
+
+def test_render_marks_playable_subtitles_and_auth_flag(cfg, store, tmp_path, template):
+    (tmp_path / "film.mp4").write_bytes(b"video")
+    (tmp_path / "film.zh.srt").write_text("1\n00:00:01,000 --> 00:00:02,000\n你好\n", encoding="utf-8")
+    store.upsert_movie(Movie(subject_id="7", title="可播放影片"))
+    store.upsert_local_file(LocalFile(path="film.mp4", subject_id="7"))
+    cfg.section("auth")["password"] = "pw"
+    r = make_renderer(cfg, store, template)
+    html = r.render().read_text(encoding="utf-8")
+    assert "const AUTH_ENABLED = 1;" in html
+    data = json.loads(r.data_json())
+    assert data[0]["playable"] is True
+    assert data[0]["subtitles"] == [{"index": 0, "label": "中文", "lang": "zh"}]
+    # 不应把服务器路径写进前端数据
+    assert str(tmp_path) not in json.dumps(data, ensure_ascii=False)
+
+
+def test_render_non_playable_when_only_watched(cfg, store, template):
+    store.upsert_movie(Movie(subject_id="8", title="仅记录影片"))
+    store.upsert_watched(WatchedRecord(subject_id="8", title="仅记录影片", my_rating=4))
+    r = make_renderer(cfg, store, template)
+    data = json.loads(r.data_json())
+    assert data[0]["playable"] is False
+    assert data[0]["subtitles"] == []
+    # 未启用密码时 AUTH_ENABLED 为 0
+    html = r.render().read_text(encoding="utf-8")
+    assert "const AUTH_ENABLED = 0;" in html
 
 
 def test_server_endpoints(cfg, store, template):

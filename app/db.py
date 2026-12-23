@@ -208,6 +208,12 @@ class Store:
     def all_local_files(self) -> List[LocalFile]:
         return [LocalFile.from_row(r) for r in self._connect().execute("SELECT * FROM local_files")]
 
+    def local_files_for_sid(self, subject_id: str) -> List[LocalFile]:
+        rows = self._connect().execute(
+            "SELECT * FROM local_files WHERE subject_id=? ORDER BY path", (subject_id,)
+        ).fetchall()
+        return [LocalFile.from_row(r) for r in rows]
+
     def delete_local_files(self, paths: Iterable[str]) -> int:
         paths = list(paths)
         if not paths:

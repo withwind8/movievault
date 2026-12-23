@@ -1,38 +1,60 @@
 """Web 服务（标准库 http.server，零框架依赖）。
 
 端点：
-- GET  /                    电影库主页
-- GET  /posters/{sid}.webp  海报文件（从 poster_dir 读取）
-- GET  /api/status          同步状态与统计
-- GET  /api/movies          电影数据 JSON
-- POST /api/sync            手动触发同步（需 token 鉴权，若配置了 api_token）
-- POST /api/notify          文件变化通知钩子（可选，debounce 后触发增量同步）
-- GET  /api/health          健康检查
+- GET  /                         电影库主页（需登录）
+- GET  /login                    登录页（公开）
+- POST /api/login                密码登录，签发会话 Cookie（公开，带失败限速）
+- POST /api/logout               退出登录（清除 Cookie）
+- GET  /posters/{sid}.webp       海报文件（需登录）
+- GET  /api/status               同步状态与统计（需登录）
+- GET  /api/movies               电影数据 JSON（需登录）
+- GET  /media/{sid}              影片文件流，支持 Range / HEAD / ?download=1（需登录）
+- GET  /subtitles/{sid}/{n}.vtt  字幕（服务端转 WebVTT，需登录）
+- POST /api/sync                 手动触发同步（X-Api-Token 或已登录会话）
+- POST /api/notify               文件变化通知钩子（可选，靠 notify_token，免登录）
+- GET  /api/health               健康检查（公开，供容器健康探针使用）
 
 线程模型：ThreadingHTTPServer；同步由 SyncEngine 内部锁保证互斥。
+登录鉴权：配置 auth.password 后启用；会话为 HMAC 签名的 HttpOnly Cookie。
 """
 from __future__ import annotations
 
 import hmac
+import html as html_lib
 import json
-import mimetypes
 import os
+import re
 import sys
 import threading
 import time
+from email.utils import formatdate
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Dict, Optional
-from urllib.parse import urlparse
+from typing import Any, Dict, Optional, Tuple
+from urllib.parse import parse_qs, quote, urlparse
 
+from .auth import AuthManager
 from .config import Config
 from .logutil import log as log_line
+from .media import (
+    RangeError,
+    guess_video_mime,
+    parse_range,
+    resolve_subtitle,
+    safe_local_path,
+    subtitle_to_vtt,
+)
 from .renderer import Renderer
 from .sync import SyncEngine
 
+MAX_SUBTITLE_BYTES = 8 * 1024 * 1024
+STREAM_CHUNK = 64 * 1024
+_SID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_SUB_RE = re.compile(r"^/subtitles/([A-Za-z0-9_-]{1,64})/(\d{1,3})\.vtt$")
+
 
 class ClientDisconnected(Exception):
-    """客户端在响应写完前主动断开（浏览器取消加载图片/页面等正常现象）。"""
+    """客户端在响应写完前主动断开（浏览器取消加载/拖动进度等正常现象）。"""
 
 
 class _HTTPServer(ThreadingHTTPServer):
@@ -48,6 +70,17 @@ class _HTTPServer(ThreadingHTTPServer):
 
 
 class WebServer:
+    _SEC_HEADERS = {
+        "X-Content-Type-Options": "nosniff",
+        "X-Frame-Options": "DENY",
+        "Referrer-Policy": "same-origin",
+        "Content-Security-Policy": (
+            "default-src 'self'; img-src 'self' data:; media-src 'self' blob:; "
+            "style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; "
+            "connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+        ),
+    }
+
     def __init__(self, cfg: Config, engine: SyncEngine, renderer: Renderer):
         self.cfg = cfg
         self.engine = engine
@@ -57,6 +90,11 @@ class WebServer:
         self.port = int(srv.get("port", 8080))
         self.api_token = str(srv.get("api_token", "") or "")
         self.poster_dir = Path(str(cfg.section("storage").get("poster_dir", "/data/posters")))
+        self.auth = AuthManager(cfg)
+        self.lib_paths = [str(p) for p in (cfg.section("library").get("paths", []) or [])]
+        self.login_template_path = Path(
+            os.environ.get("MOVIEVAULT_LOGIN_TEMPLATE", "app/templates/login.html")
+        )
         notifier = cfg.section("notifier")
         self.notify_path = str(notifier.get("webhook_path", "/api/notify"))
         self.notify_token = str(notifier.get("notify_token", "") or "")
@@ -79,6 +117,9 @@ class WebServer:
             def do_GET(self) -> None:  # noqa: N802
                 outer.handle_get(self)
 
+            def do_HEAD(self) -> None:  # noqa: N802
+                outer.handle_get(self)
+
             def do_POST(self) -> None:  # noqa: N802
                 outer.handle_post(self)
 
@@ -87,33 +128,81 @@ class WebServer:
     def _log(self, msg: str) -> None:
         log_line("web", msg)
 
+    # ------------------------------ 响应工具 ------------------------------
     def _send(self, h: "BaseHTTPRequestHandler", code: int, body: bytes,
-              ctype: str = "text/html; charset=utf-8", extra: Optional[Dict[str, str]] = None) -> None:
+              ctype: str = "text/html; charset=utf-8",
+              extra: Optional[Dict[str, str]] = None) -> None:
+        extra = dict(extra or {})
+        cache = extra.pop("Cache-Control", "no-cache")
         try:
             h.send_response(code)
             h.send_header("Content-Type", ctype)
             h.send_header("Content-Length", str(len(body)))
-            h.send_header("Cache-Control", "no-cache")
-            for k, v in (extra or {}).items():
+            h.send_header("Cache-Control", cache)
+            for k, v in self._SEC_HEADERS.items():
+                h.send_header(k, v)
+            for k, v in extra.items():
                 h.send_header(k, v)
             h.end_headers()
-            if body:
+            if body and getattr(h, "command", "GET") != "HEAD":
                 h.wfile.write(body)
         except (BrokenPipeError, ConnectionResetError) as exc:
             raise ClientDisconnected from exc
 
-    def _json(self, h: "BaseHTTPRequestHandler", code: int, obj: Any) -> None:
-        self._send(h, code, json.dumps(obj, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+    def _json(self, h: "BaseHTTPRequestHandler", code: int, obj: Any,
+              extra: Optional[Dict[str, str]] = None) -> None:
+        self._send(h, code, json.dumps(obj, ensure_ascii=False).encode("utf-8"),
+                   "application/json; charset=utf-8", extra)
+
+    def _not_found(self, h: "BaseHTTPRequestHandler") -> None:
+        self._send(h, 404, b"not found", "text/plain")
+
+    # ------------------------------ 鉴权 ----------------------------------
+    def _is_logged_in(self, h: "BaseHTTPRequestHandler") -> bool:
+        if not self.auth.enabled:
+            return True
+        return self.auth.is_authenticated(h.headers.get("Cookie", "") or "")
 
     def _authorized(self, h: "BaseHTTPRequestHandler") -> bool:
+        """管理令牌校验；启用登录且未配置 api_token 时不再无条件放行。"""
         if not self.api_token:
-            return True
+            return not self.auth.enabled
         provided = h.headers.get("X-Api-Token", "") or ""
         return hmac.compare_digest(provided, self.api_token)
 
-    def handle_get(self, h: "BaseHTTPRequestHandler") -> None:
-        path = urlparse(h.path).path
+    def _client_ip(self, h: "BaseHTTPRequestHandler") -> str:
+        addr = getattr(h, "client_address", None)
+        if isinstance(addr, (tuple, list)) and addr:
+            return str(addr[0])
+        return "unknown"
+
+    def _login_page_html(self) -> bytes:
         try:
+            raw = self.login_template_path.read_text(encoding="utf-8")
+        except OSError:
+            raw = DEFAULT_LOGIN_HTML
+        title = html_lib.escape(self.renderer.page_title)
+        return raw.replace("__PAGE_TITLE__", title).encode("utf-8")
+
+    # ------------------------------ GET -----------------------------------
+    def handle_get(self, h: "BaseHTTPRequestHandler") -> None:
+        parsed = urlparse(h.path)
+        path = parsed.path
+        query = parse_qs(parsed.query)
+        try:
+            if path == "/api/health":
+                self._json(h, 200, {"ok": True, "running": self.engine.running})
+                return
+            if path == "/login":
+                self._send_login(h)
+                return
+            # 登录校验：除登录页与健康检查外全部需要会话
+            if not self._is_logged_in(h):
+                if path in ("/", "/index.html"):
+                    self._redirect(h, "/login?next=/")
+                else:
+                    self._json(h, 401, {"error": "login_required"})
+                return
             if path in ("/", "/index.html"):
                 fp = self.renderer.output_path
                 if not fp.exists():
@@ -122,21 +211,25 @@ class WebServer:
             elif path.startswith("/posters/"):
                 name = os.path.basename(path)
                 if not name.endswith(".webp") or "/" in name:
-                    self._send(h, 404, b"not found", "text/plain")
+                    self._not_found(h)
                     return
                 fp = self.poster_dir / name
                 if fp.exists() and fp.stat().st_size > 0:
-                    self._send(h, 200, fp.read_bytes(), "image/webp", {"Cache-Control": "public, max-age=86400"})
+                    self._send(h, 200, fp.read_bytes(), "image/webp",
+                               {"Cache-Control": "private, max-age=86400"})
                 else:
-                    self._send(h, 404, b"not found", "text/plain")
+                    self._not_found(h)
             elif path == "/api/status":
                 self._json(h, 200, self.engine.status())
             elif path == "/api/movies":
-                self._send(h, 200, self.renderer.data_json().encode("utf-8"), "application/json; charset=utf-8")
-            elif path == "/api/health":
-                self._json(h, 200, {"ok": True, "running": self.engine.running})
+                self._send(h, 200, self.renderer.data_json().encode("utf-8"),
+                           "application/json; charset=utf-8")
+            elif path.startswith("/media/"):
+                self._serve_media(h, path, query)
+            elif _SUB_RE.match(path):
+                self._serve_subtitle(h, path)
             else:
-                self._send(h, 404, b"not found", "text/plain")
+                self._not_found(h)
         except ClientDisconnected:
             # 客户端已断开，无需再尝试写 500（否则会引发二次 BrokenPipe）
             return
@@ -148,6 +241,17 @@ class WebServer:
             except ClientDisconnected:
                 pass
 
+    def _redirect(self, h: "BaseHTTPRequestHandler", location: str) -> None:
+        self._send(h, 302, b"", "text/plain", {"Location": location, "Cache-Control": "no-store"})
+
+    def _send_login(self, h: "BaseHTTPRequestHandler") -> None:
+        if self._is_logged_in(h):
+            self._redirect(h, "/")
+            return
+        self._send(h, 200, self._login_page_html(), "text/html; charset=utf-8",
+                   {"Cache-Control": "no-store"})
+
+    # ------------------------------ POST ----------------------------------
     def handle_post(self, h: "BaseHTTPRequestHandler") -> None:
         path = urlparse(h.path).path
         try:
@@ -159,17 +263,17 @@ class WebServer:
             payload: Dict[str, Any] = {}
             if body:
                 try:
-                    payload = json.loads(body.decode("utf-8", "ignore"))
+                    loaded = json.loads(body.decode("utf-8", "ignore"))
+                    if isinstance(loaded, dict):
+                        payload = loaded
                 except ValueError:
                     payload = {}
-            if path == "/api/sync":
-                if not self._authorized(h):
-                    self._json(h, 401, {"error": "unauthorized"})
-                    return
-                force = bool(payload.get("force", False))
-                outcome = self.engine.run(force=force)
-                self._json(h, 200 if outcome.ok else 500, outcome.report.as_dict())
-            elif path == "/api/notify" and self.notify_enabled:
+            if path == "/api/login":
+                self._handle_login(h, payload)
+            elif path == "/api/logout":
+                self._json(h, 200, {"ok": True},
+                           {"Set-Cookie": self.auth.cookie_header(None)})
+            elif path == self.notify_path and self.notify_enabled:
                 if self.notify_token and not hmac.compare_digest(
                     h.headers.get("X-Notify-Token", "") or "", self.notify_token
                 ):
@@ -177,8 +281,16 @@ class WebServer:
                     return
                 self._schedule_notify()
                 self._json(h, 200, {"accepted": True, "debounce_seconds": self.debounce})
+            elif path == "/api/sync":
+                allowed = self._authorized(h) or (self.auth.enabled and self._is_logged_in(h))
+                if not allowed:
+                    self._json(h, 401, {"error": "unauthorized"})
+                    return
+                force = bool(payload.get("force", False))
+                outcome = self.engine.run(force=force)
+                self._json(h, 200 if outcome.ok else 500, outcome.report.as_dict())
             else:
-                self._send(h, 404, b"not found", "text/plain")
+                self._not_found(h)
         except ClientDisconnected:
             return
         except Exception as exc:  # noqa: BLE001
@@ -188,27 +300,167 @@ class WebServer:
             except ClientDisconnected:
                 pass
 
+    def _handle_login(self, h: "BaseHTTPRequestHandler", payload: Dict[str, Any]) -> None:
+        if not self.auth.enabled:
+            self._json(h, 200, {"ok": True})
+            return
+        ip = self._client_ip(h)
+        wait = self.auth.throttle.retry_after(ip)
+        if wait > 0:
+            self._json(h, 429, {"error": "too_many_attempts", "retry_after": int(wait) + 1},
+                       {"Retry-After": str(int(wait) + 1)})
+            return
+        provided = payload.get("password", "")
+        if not isinstance(provided, str) or not self.auth.check_password(provided):
+            locked = self.auth.throttle.record_failure(ip)
+            suffix = f"，锁定 {int(locked)}s" if locked else ""
+            log_line("auth", f"登录失败 {ip}{suffix}")
+            self._json(h, 401, {"error": "invalid_password"})
+            return
+        self.auth.throttle.record_success(ip)
+        token = self.auth.issue_token()
+        log_line("auth", f"登录成功 {ip}")
+        self._json(h, 200, {"ok": True}, {"Set-Cookie": self.auth.cookie_header(token)})
+
+    # ------------------------------ 媒体与字幕 -----------------------------
+    def _resolve_media(self, sid: str) -> Optional[Path]:
+        """按 subject_id 查 DB 登记的本地文件，并校验落在库目录内。"""
+        if not sid or not _SID_RE.match(sid):
+            return None
+        try:
+            files = self.engine.store.local_files_for_sid(sid)
+        except Exception:  # noqa: BLE001
+            return None
+        for lf in files:
+            target = safe_local_path(self.lib_paths, lf.path)
+            if target is not None:
+                return target
+        return None
+
+    def _serve_media(self, h: "BaseHTTPRequestHandler", path: str,
+                     query: Dict[str, list]) -> None:
+        sid = path[len("/media/"):].strip("/")
+        target = self._resolve_media(sid)
+        if target is None:
+            self._not_found(h)
+            return
+        download = (query.get("download", [""])[0] in ("1", "true", "yes"))
+        self._serve_file(h, target, download=download)
+
+    def _serve_file(self, h: "BaseHTTPRequestHandler", fp: Path, *, download: bool = False) -> None:
+        """流式发送文件，支持单段 Range（206）/ 416 / HEAD。"""
+        try:
+            st = fp.stat()
+            size = st.st_size
+        except OSError:
+            self._not_found(h)
+            return
+        try:
+            rng = parse_range(h.headers.get("Range"), size)
+        except RangeError:
+            try:
+                h.send_response(416)
+                h.send_header("Content-Range", f"bytes */{size}")
+                h.send_header("Content-Length", "0")
+                for k, v in self._SEC_HEADERS.items():
+                    h.send_header(k, v)
+                h.end_headers()
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            return
+
+        if rng is None:
+            code, start, end = 200, 0, size - 1
+        else:
+            code, start, end = 206, rng[0], rng[1]
+        length = max(0, end - start + 1)
+        disp = "attachment" if download else "inline"
+        ctype = guess_video_mime(fp)
+        try:
+            h.send_response(code)
+            h.send_header("Content-Type", ctype)
+            h.send_header("Content-Length", str(length))
+            h.send_header("Cache-Control", "private, no-store" if download else "private, max-age=3600")
+            for k, v in self._SEC_HEADERS.items():
+                h.send_header(k, v)
+            h.send_header("Accept-Ranges", "bytes")
+            h.send_header("Content-Disposition", f"{disp}; filename*=UTF-8''{quote(fp.name)}")
+            h.send_header("Last-Modified", formatdate(st.st_mtime, usegmt=True))
+            if code == 206:
+                h.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+            h.end_headers()
+        except (BrokenPipeError, ConnectionResetError):
+            return
+
+        if getattr(h, "command", "GET") == "HEAD" or length == 0:
+            return
+        try:
+            with open(fp, "rb") as f:
+                f.seek(start)
+                remaining = length
+                while remaining > 0:
+                    chunk = f.read(min(STREAM_CHUNK, remaining))
+                    if not chunk:
+                        break
+                    h.wfile.write(chunk)
+                    remaining -= len(chunk)
+        except (BrokenPipeError, ConnectionResetError):
+            # 拖动进度条或关闭播放器导致客户端断开：正常现象，静默结束
+            return
+        except OSError as exc:
+            self._log(f"读取媒体失败 {fp.name}: {exc!r}")
+
+    def _serve_subtitle(self, h: "BaseHTTPRequestHandler", path: str) -> None:
+        m = _SUB_RE.match(path)
+        if not m:
+            self._not_found(h)
+            return
+        sid, index = m.group(1), int(m.group(2))
+        video = self._resolve_media(sid)
+        if video is None:
+            self._not_found(h)
+            return
+        sub_path = resolve_subtitle(video, index)
+        if sub_path is None:
+            self._not_found(h)
+            return
+        try:
+            if sub_path.stat().st_size > MAX_SUBTITLE_BYTES:
+                self._json(h, 413, {"error": "subtitle too large"})
+                return
+            vtt = subtitle_to_vtt(sub_path.read_bytes(), sub_path.suffix)
+        except OSError:
+            self._not_found(h)
+            return
+        self._send(h, 200, vtt.encode("utf-8"), "text/vtt; charset=utf-8",
+                   {"Cache-Control": "private, max-age=300"})
+
+    # ------------------------------ 通知合并 -------------------------------
     def _schedule_notify(self) -> None:
         """合并短时间内的多次文件变化通知，只触发一次同步。"""
         with self._notify_lock:
             if self._notify_timer is not None:
                 self._notify_timer.cancel()
+
             def fire() -> None:
                 self._log("文件变化通知 -> 触发增量同步")
                 self.engine.run(force=False)
                 with self._notify_lock:
                     self._notify_timer = None
+
             timer = threading.Timer(self.debounce, fire)
             timer.daemon = True
             self._notify_timer = timer
             timer.start()
 
+    # ------------------------------ 生命周期 -------------------------------
     def serve_forever(self) -> None:
         httpd = _HTTPServer((self.host, self.port), self._Handler)
         httpd.daemon_threads = True
         with self._shutdown_lock:
             self._httpd = httpd
-        self._log(f"监听 http://{self.host}:{self.port}")
+        auth_state = "已启用访问登录" if self.auth.enabled else "未设置访问密码"
+        self._log(f"监听 http://{self.host}:{self.port}（{auth_state}）")
         try:
             httpd.serve_forever(poll_interval=0.5)
         except KeyboardInterrupt:
@@ -228,3 +480,17 @@ class WebServer:
         if httpd is not None:
             httpd.shutdown()
             httpd.server_close()
+
+
+# 登录模板缺失时的最小兜底页（主模板见 app/templates/login.html）
+DEFAULT_LOGIN_HTML = """<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>登录</title></head>
+<body><h1>请登录</h1><form id="f"><input id="p" type="password" autocomplete="current-password">
+<button type="submit">登录</button><p id="e"></p></form><script>
+document.getElementById('f').addEventListener('submit', async e => {
+  e.preventDefault();
+  const r = await fetch('/api/login', {method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({password: document.getElementById('p').value})});
+  if (r.ok) location.href = '/'; else document.getElementById('e').textContent = '密码错误';
+});
+</script></body></html>"""

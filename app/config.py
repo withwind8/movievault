@@ -26,7 +26,8 @@ ENV_PREFIX = "MOVIEVAULT_"
 _ENV_INTERP = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 # 这些配置键即使环境变量值是纯数字，也必须保留为字符串（ID/令牌/时间等）
 STRING_KEYS = {"user_id", "api_token", "notify_token", "nickname", "status",
-               "page_title", "page_subtitle", "cron_at", "sqlite_name", "poster_url_prefix"}
+               "page_title", "page_subtitle", "cron_at", "sqlite_name", "poster_url_prefix",
+               "password"}
 
 
 class ConfigError(RuntimeError):
@@ -89,6 +90,13 @@ DEFAULTS: Dict[str, Any] = {
         "webhook_path": "/api/notify",
         "debounce_seconds": 8,
         "notify_token": "",
+    },
+    "auth": {
+        "password": "",
+        "session_days": 7,
+        "cookie_secure": False,
+        "max_failed_attempts": 5,
+        "lockout_seconds": 300,
     },
     "logging": {"level": "INFO", "file": ""},
 }
@@ -269,3 +277,10 @@ def validate(cfg: Config) -> None:
     douban = cfg.section("douban")
     if douban.get("enabled") and not str(douban.get("user_id", "")).strip():
         raise ConfigError("douban.enabled=true 时必须配置 douban.user_id")
+    auth = cfg.section("auth")
+    if float(auth.get("session_days", 7)) <= 0:
+        raise ConfigError("auth.session_days 必须大于 0")
+    if int(auth.get("max_failed_attempts", 5)) < 1:
+        raise ConfigError("auth.max_failed_attempts 必须 >= 1")
+    if float(auth.get("lockout_seconds", 300)) < 0:
+        raise ConfigError("auth.lockout_seconds 不能为负数")

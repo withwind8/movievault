@@ -37,6 +37,9 @@ douban:
   nickname: "你的昵称"
 server:
   api_token: "一个随机字符串"   # 保护 POST /api/sync（强烈建议设置）
+auth:
+  password: "你的访问密码"      # 启用整站登录（服务会提供影片文件，强烈建议设置）
+  # cookie_secure: true       # 经 HTTPS 反向代理访问时设为 true
 ```
 
 启动（把 `/srv/movies` 改成宿主机上的真实电影目录）：
@@ -74,11 +77,16 @@ docker compose logs -f movievault
 ## 四、验证
 
 ```bash
-curl http://127.0.0.1:8080/api/health     # {"ok": true, "running": false}
-curl http://127.0.0.1:8080/api/status     # 同步状态与统计
+curl http://127.0.0.1:8080/api/health     # {"ok": true, ...}  始终公开，用于健康检查
+# 未登录访问受保护资源：页面重定向到 /login，API 返回 401
+curl -i http://127.0.0.1:8080/api/movies  # 401 {"error": "login_required"}
+# 已设置密码时，登录后拿 Cookie 再访问：
+curl -c cookie.txt -X POST http://127.0.0.1:8080/api/login \
+  -H "Content-Type: application/json" -d '{"password":"你的访问密码"}'
+curl -b cookie.txt http://127.0.0.1:8080/api/movies | head -c 200
 ```
 
-浏览器打开 `http://<主机IP>:8080`。
+浏览器打开 `http://<主机IP>:8080`，未登录会进入登录页，输入 `auth.password` 后进入电影库；点击卡片上的「▶ 播放」即可在网页中播放并切换字幕（右上角菜单可隐藏字幕）。
 
 ## 五、更新节奏
 
@@ -161,6 +169,18 @@ A：改 `.env` 的 `MOVIELIB_HOST_PORT`（冒号左侧），如 `8081`。
 **Q：换了电影目录路径？**
 A：同步改 `config.yaml` 的 `library.paths` 与 `.env` 的 `MOVIELIB_MEDIA`，重启后会自动检测增删。
 
+**Q：点击播放没反应，或提示「浏览器无法播放该格式」？**
+A：网页播放器直接用浏览器内置解码器读取原文件，受浏览器能力限制——通常 MP4（H.264 + AAC）最稳；MKV 容器、HEVC/H.265、AC3/DTS 等音轨在多数浏览器中无法解码。此时播放器会显示错误提示与「下载」按钮，请下载后用本地播放器观看，或为影片准备 MP4 版本。服务端按文件扩展名返回 `Content-Type`，不做转码。
+
+**Q：字幕没有出现？**
+A：字幕只识别与影片**同目录、同主体名**的文件，例如 `电影.mp4` 对应 `电影.srt`、`电影.zh.srt`、`电影.en.ass`、`电影.chs.srt`。支持 `.srt`、`.ass`、`.vtt`，服务端统一转为 WebVTT；编码自动识别 UTF-8（含 BOM）/ UTF-16 / GB18030 / Big5。播放器内右上角「字幕」菜单可切换或关闭，偏好会保存在浏览器本地。ASS 的复杂特效不会保留（只转文本与基本样式）。
+
+**Q：为什么有的卡片没有「▶ 播放」按钮？**
+A：只有能定位到本地真实文件（位于 `library.paths` 内、未越界、文件存在）的影片才显示播放按钮。仅存在于豆瓣已看记录、但本地没有对应文件的影片不显示。
+
+**Q：如何修改或重置访问密码？**
+A：修改 `config.yaml` 的 `auth.password`（或环境变量 `MOVIEVAULT_AUTH_PASSWORD`）后重启容器即可；修改密码会让所有已登录会话立即失效。清空密码则关闭登录（不推荐暴露到局域网以外）。
+
 **Q：容器日志的时间列和日志内容里的时间差 8 小时？**
 A：容器内时区由 `TZ`（默认 `Asia/Shanghai`）决定，日志内容的时间是对的。Docker 引擎记录的时间戳本身是 UTC，部分容器管理界面（如群晖 Container Manager）会直接把 UTC 时间列展示出来，于是看起来早 8 小时；这属于界面展示行为，无法由容器内配置更改。**请以每行日志开头的本地时间为准**：
 
@@ -170,14 +190,21 @@ A：容器内时区由 `TZ`（默认 `Asia/Shanghai`）决定，日志内容的�
 
 ## 九、安全提示（公网暴露前必读）
 
-默认只有 `POST /api/sync` 与可选的 `POST /api/notify` 需要 token，其余为公开只读：
+服务自 2026-12 起支持**访问登录**（`auth.password`）与**安全的媒体流**：
 
-- `GET /`、`GET /api/movies`、`GET /posters/*` 会公开**整个电影库与观影记录**（片名、评分、观看日期、我的评分/短评、本地文件名）；
-- `GET /api/status` 会返回同步状态、统计，以及最近一次同步的摘要（含新增/移除的相对文件名、报错信息）；
-- `POST /api/sync` 若 `server.api_token` 为空则**任何人可触发**，反复调用会导致大量抓取豆瓣、可能被限流甚至封 IP；
-- `POST /api/notify` 若启用且 `notify_token` 为空同样可被随意触发（有 debounce，但仍可被反复利用）。
+- 设置 `auth.password` 后，除 `/login`、`/api/login`、`/api/health` 与可选的 `/api/notify` 外，页面、API、海报、`/media/*` 视频流与 `/subtitles/*` 字幕全部要求登录；未登录访问页面会重定向到登录页，访问 API/媒体返回 `401`。
+- 会话 Cookie 为 `HttpOnly; SameSite=Lax`（HTTPS 下建议将 `cookie_secure` 设为 `true`），令牌由服务端 HMAC 签名，修改密码后旧会话立即失效；同一 IP 连续失败 `max_failed_attempts` 次会被临时锁定（`429` + `Retry-After`）。
+- 媒体流仅根据数据库登记的**相对路径**定位影片，拒绝绝对路径、`..`、符号链接逃逸到 `library.paths` 之外；字幕同理且大小受限（8 MB）。
+- 所有响应带基础安全头：`X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、`Referrer-Policy: same-origin`、CSP（仅允许同源资源）；登录页 `Cache-Control: no-store`。
 
-若必须暴露到公网，建议：置于 HTTPS 反向代理之后并加访问认证（Basic Auth / SSO / 仅 VPN 访问）；为 `server.api_token` 与 `notifier.notify_token` 设置足够长的随机串；关闭不需要的 `/api/notify`；限制来源 IP 与请求频率；不要直接映射 8080 到公网。
+仍需注意：
+
+- **不要**在不设置 `auth.password` 的情况下把 8080 直接映射到公网：未启用登录时，`GET /`、`/api/movies`、`/posters/*`、`/media/*` 会公开**整个电影库、观影记录与本地影片文件**。
+- `/api/status` 会返回同步状态、统计以及最近一次同步摘要（含新增/移除的相对文件名、报错信息）。
+- `POST /api/sync`：配置了 `server.api_token` 时需 `X-Api-Token`；未配置 token 时，启用访问登录后需已登录会话，否则任何人可触发，反复调用会导致大量抓取豆瓣、可能被限流甚至封 IP。
+- `POST /api/notify` 若启用且 `notify_token` 为空同样可被随意触发（有 debounce，但仍可被反复利用）；它不要求登录，请务必设置 `notify_token`。
+- 访问密码通过明文 HTTP 传输时可被同网络嗅探，公网访问请置于 **HTTPS 反向代理**之后（并设 `cookie_secure: true`），或仅通过 VPN/内网访问。
+- 建议同时为 `server.api_token` 与 `notifier.notify_token` 设置足够长的随机串，关闭不需要的 `/api/notify`，限制来源 IP 与请求频率，不要直接映射 8080 到公网。
 
 ## 十、可选：NAS 容器管理器（如群晖 Container Manager）
 

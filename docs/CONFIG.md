@@ -57,8 +57,28 @@
 | `port` | `8080` | 监听端口 |
 | `page_title` | 私人电影库 | 页面标题 |
 | `page_subtitle` | 空（自动生成） | 页面副标题 |
-| `api_token` | 空 | 设置后 `POST /api/sync` 需带 `X-Api-Token` 头（建议设置，尤其暴露到局域网以外时） |
+| `api_token` | 空 | 设置后 `POST /api/sync` 需带 `X-Api-Token` 头（建议设置，尤其暴露到局域网以外时）；启用访问登录后，已登录会话也可调用 |
 | `public_base_url` | 空 | 对外 URL（仅日志/通知回显） |
+
+## auth（访问登录，推荐开启）
+
+服务会直接读取并流式提供影片文件，**强烈建议设置访问密码**。
+
+| 项 | 默认 | 说明 |
+| --- | --- | --- |
+| `password` | 空 | 访问密码。**留空则关闭登录**（保持旧行为，全部页面/API 公开）；设置后除 `/login`、`/api/login`、`/api/health` 与通知钩子外，页面、API、海报、视频流、字幕均需登录 |
+| `session_days` | `7` | 登录会话有效天数（Cookie `Max-Age`） |
+| `cookie_secure` | `false` | 通过 HTTPS 反向代理对外时设为 `true`，Cookie 仅经 HTTPS 发送 |
+| `max_failed_attempts` | `5` | 同一 IP 连续失败多少次后临时锁定 |
+| `lockout_seconds` | `300` | 锁定时长（秒），锁定期内登录返回 HTTP 429 与 `Retry-After` |
+
+实现要点：
+
+- 会话令牌为 `过期时间.HMAC-SHA256` 的无状态签名串，签名密钥由密码派生，**修改密码后所有旧会话立即失效**。
+- Cookie 属性：`HttpOnly; SameSite=Lax; Path=/`（`cookie_secure=true` 时附加 `Secure`）。
+- 登录失败按来源 IP 计数并指数/定时锁定；成功后清零。反向代理后部署时注意 `X-Forwarded-For` 不会被信任（只取连接来源 IP）。
+- 后台同步接口 `POST /api/sync`：配置了 `server.api_token` 时仍可用 `X-Api-Token` 直接调用；未配置时需先登录。
+- 可用环境变量 `MOVIEVAULT_AUTH_PASSWORD` 覆盖密码，避免把明文写进 `config.yaml`（例如放在 `.env` 或容器 Secret 中）。
 
 ## scheduler（定时调度）
 

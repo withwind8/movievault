@@ -1,0 +1,262 @@
+"""前端模板 JS 冒烟测试：用 Node + 极简 DOM stub 运行真实模板脚本，
+覆盖播放器打开/字幕切换/进度记忆/错误兜底/卡片播放按钮/AUTH_ENABLED 等交互。
+"""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+
+import pytest
+
+PROJECT = Path(__file__).resolve().parent.parent
+TEMPLATE = PROJECT / "app" / "templates" / "index.html"
+
+MOVIES = [
+    {
+        "subject_id": "42", "title": "测试影片", "original_title": "", "year": 2020,
+        "rating": 8.1, "rating_count": 100, "genres": ["剧情"], "countries": ["中国"],
+        "languages": ["中文"], "directors": ["导演"], "actors": [], "duration": "100分钟",
+        "summary": "", "cover": "/posters/42.webp", "url": "https://movie.douban.com/subject/42/",
+        "query_cn": "测试影片", "query_en": "", "local": True, "watched": True,
+        "my_rating": 4, "my_date": "2024-01-02", "comment": "", "files": ["movie.mp4"],
+        "folder": "", "folders": [""], "file_mtime": 1700000000, "playable": True,
+        "subtitles": [
+            {"index": 0, "label": "中文", "lang": "zh"},
+            {"index": 1, "label": "English", "lang": "en"},
+        ],
+    },
+    {
+        "subject_id": "43", "title": "仅记录影片", "original_title": "", "year": 2019,
+        "rating": None, "rating_count": None, "genres": [], "countries": [], "languages": [],
+        "directors": [], "actors": [], "duration": "", "summary": "", "cover": "",
+        "url": "https://movie.douban.com/subject/43/", "query_cn": "", "query_en": "",
+        "local": False, "watched": True, "my_rating": None, "my_date": "", "comment": "",
+        "files": [], "folder": "", "folders": [], "file_mtime": 0, "playable": False,
+        "subtitles": [],
+    },
+]
+
+PRELUDE = r"""
+// ---- 极简 DOM / localStorage stub ----
+const __store = {};
+globalThis.__store = __store;
+globalThis.localStorage = {
+  getItem: k => (Object.prototype.hasOwnProperty.call(__store, k) ? __store[k] : null),
+  setItem: (k, v) => { __store[k] = String(v); },
+  removeItem: k => { delete __store[k]; },
+};
+class ClassList {
+  constructor(){ this._s = new Set(); }
+  add(x){ this._s.add(x); }
+  remove(x){ this._s.delete(x); }
+  toggle(x, force){
+    if(force === undefined){ if(this._s.has(x)){ this._s.delete(x); return false; } this._s.add(x); return true; }
+    if(force) this._s.add(x); else this._s.delete(x);
+    return !!force;
+  }
+  contains(x){ return this._s.has(x); }
+}
+class El {
+  constructor(tag='div', id=''){
+    this.tagName = String(tag).toUpperCase(); this.id = id;
+    this.classList = new ClassList();
+    this.children = []; this._attrs = {}; this._listeners = {}; this._sub = {};
+    this.style = {}; this.dataset = {}; this._innerHTML = ''; this.textContent = '';
+    this.value = ''; this.hidden = false; this.disabled = false; this.textTracks = [];
+  }
+  set innerHTML(v){ this._innerHTML = String(v); }
+  get innerHTML(){ return this._innerHTML; }
+  appendChild(c){
+    this.children.push(c);
+    if(c.tagName === 'TRACK' && this.tagName === 'VIDEO'){
+      this.textTracks.push({ mode: 'disabled', label: c._attrs.label, language: c._attrs.srclang, _el: c });
+    }
+    return c;
+  }
+  removeChild(c){
+    const i = this.children.indexOf(c);
+    if(i >= 0) this.children.splice(i, 1);
+    if(c.tagName === 'TRACK') this.textTracks = this.textTracks.filter(t => t._el !== c);
+    return c;
+  }
+  get firstChild(){ return this.children[0] || null; }
+  addEventListener(type, fn){ (this._listeners[type] || (this._listeners[type] = [])).push(fn); }
+  _emit(type, evt){
+    const e = Object.assign({ target: this, preventDefault(){}, stopPropagation(){} }, evt || {});
+    for(const fn of (this._listeners[type] || [])) fn(e);
+  }
+  setAttribute(k, v){ this._attrs[k] = String(v); }
+  getAttribute(k){ return (k in this._attrs) ? this._attrs[k] : null; }
+  removeAttribute(k){ delete this._attrs[k]; }
+  set src(v){ this._attrs.src = String(v); }
+  get src(){ return this._attrs.src || ''; }
+  querySelector(sel){ return this._sub[sel] || (this._sub[sel] = new El('div')); }
+  querySelectorAll(){ return []; }
+  closest(){ return null; }
+  focus(){}
+  select(){}
+  load(){ this.loaded = true; }
+  play(){ this.playing = true; return Promise.resolve(); }
+  pause(){ this.playing = false; }
+}
+globalThis.__El = El;
+const __els = {};
+globalThis.__els = __els;
+const __TAGS = { '#playerVideo': 'video', '#playerSub': 'select', '#playerDownload': 'a' };
+function __byId(sel){
+  if(__els[sel]) return __els[sel];
+  const e = new El(__TAGS[sel] || 'div', sel.replace(/^#/, ''));
+  if(sel === '#logoutBtn') e.hidden = true;  // 模板中该按钮初始带 hidden 属性
+  return (__els[sel] = e);
+}
+const __sortBtns = ['rating','year','title','watched','mtime'].map(s => {
+  const e = new El('button'); e.dataset.sort = s; e.textContent = s; return e;
+});
+globalThis.__sortBtns = __sortBtns;
+const __doc = {
+  _listeners: {},
+  body: new El('body'),
+  activeElement: null,
+  querySelector(sel){ return __byId(sel); },
+  querySelectorAll(sel){ return sel === '.sort-btn' ? __sortBtns : []; },
+  createElement(tag){ return new El(tag); },
+  addEventListener(type, fn){ (this._listeners[type] || (this._listeners[type] = [])).push(fn); },
+  _emit(type, evt){ for(const fn of (this._listeners[type] || [])) fn(evt); },
+};
+globalThis.document = __doc;
+globalThis.window = { scrollY: 0, innerHeight: 800, addEventListener(){} };
+globalThis.requestAnimationFrame = f => { f(); return 0; };
+globalThis.IntersectionObserver = class { constructor(cb){ this.cb = cb; } observe(){} disconnect(){} };
+globalThis.fetch = () => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({}) });
+globalThis.location = { href: '/', search: '', replace(u){ this.href = u; } };
+"""
+
+POSTLUDE = r"""
+function assert(cond, msg){ if(!cond){ console.error('ASSERT FAILED:', msg); process.exit(1); } }
+
+const gridEl = __els['#grid'];
+assert(gridEl.innerHTML.includes('data-play="42"'), 'play button for playable movie');
+assert(!gridEl.innerHTML.includes('data-play="43"'), 'no play button for non-local movie');
+assert(__els['#logoutBtn'].hidden === false, 'logout button visible when AUTH_ENABLED=1');
+assert(__els['#resultInfo'].innerHTML.includes('2'), 'result count rendered');
+
+// 打开播放器
+openPlayer('42');
+const video = __els['#playerVideo'];
+assert(__els['#playerModal'].classList.contains('open'), 'modal opened');
+assert(video.children.length === 2, 'two subtitle tracks');
+assert(__els['#playerSub'].value === '0', 'default zh subtitle selected');
+assert(video.getAttribute('src') === '/media/42', 'video src set');
+assert(__els['#playerDownload'].href === '/media/42?download=1', 'download link');
+assert(video.textTracks[0].mode === 'showing' && video.textTracks[1].mode === 'disabled', 'zh track shown');
+assert(document.body.classList.contains('modal-open'), 'body scroll locked');
+
+// 切换字幕并记住偏好
+__els['#playerSub'].value = '1';
+__els['#playerSub']._emit('change');
+assert(video.textTracks[0].mode === 'disabled' && video.textTracks[1].mode === 'showing', 'en track shown');
+assert(JSON.parse(__store['movievault_player_pref_v1']).sub === 'en', 'subtitle pref saved');
+
+// 进度保存 -> 关闭 -> 重开恢复
+video.currentTime = 120;
+video._emit('timeupdate');
+assert(JSON.parse(__store['movievault_progress_v1'])['42'] === 120, 'progress saved');
+closePlayer();
+assert(!__els['#playerModal'].classList.contains('open'), 'modal closed');
+assert(video.getAttribute('src') === null, 'video src cleared');
+openPlayer('42');
+video.duration = 1000;
+video._emit('loadedmetadata');
+assert(video.currentTime === 120, 'progress restored');
+assert(__els['#playerToast'].textContent.includes('2:00'), 'resume toast shown');
+
+// 播放失败提示（浏览器不支持的格式等）
+video._emit('error');
+assert(__els['#playerError'].hidden === false, 'error overlay shown');
+assert(__els['#playerError'].innerHTML.includes('/media/42?download=1'), 'error has download link');
+
+// 关闭按钮
+__els['#playerClose']._emit('click');
+assert(!__els['#playerModal'].classList.contains('open'), 'closed by button');
+
+// 卡片播放按钮事件委托：阻止卡片跳转并打开播放器
+let prevented = false, stopped = false;
+const fakeBtn = { getAttribute: k => (k === 'data-play' ? '42' : null) };
+gridEl._emit('click', {
+  target: { closest: sel => (sel === '[data-play]' ? fakeBtn : null) },
+  preventDefault(){ prevented = true; },
+  stopPropagation(){ stopped = true; },
+});
+assert(prevented && stopped, 'card default navigation prevented');
+assert(__els['#playerModal'].classList.contains('open'), 'player opened from card click');
+closePlayer();
+
+// ESC 关闭
+openPlayer('42');
+document._emit('keydown', { key: 'Escape' });
+assert(!__els['#playerModal'].classList.contains('open'), 'closed by Escape');
+
+// 排序按钮点击写入 UI 状态
+__sortBtns[0]._emit('click');
+assert(typeof __store['movievault_ui_state_v1'] === 'string', 'ui state saved');
+
+console.log('FRONTEND_JS_OK');
+"""
+
+
+def test_frontend_player_flow():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("未安装 node，跳过前端 JS 冒烟测试")
+    tpl = TEMPLATE.read_text(encoding="utf-8")
+    payload = json.dumps(MOVIES, ensure_ascii=False).replace("</", "<\\/")
+    html = (tpl.replace("__MOVIES_JSON__", payload)
+               .replace("__PAGE_TITLE__", "测试片库")
+               .replace("__PAGE_SUBTITLE__", "副标题")
+               .replace("__AUTH_ENABLED__", "1"))
+    js = html.split("<script>", 1)[1].split("</script>", 1)[0]
+    script = PRELUDE + "\n" + js + "\n" + POSTLUDE
+    fd, path = tempfile.mkstemp(suffix=".js")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(script)
+        r = subprocess.run([node, path], capture_output=True, text=True, timeout=60)
+    finally:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+    assert r.returncode == 0, (r.stdout[-800:] + "\n" + r.stderr[-2000:])
+    assert "FRONTEND_JS_OK" in r.stdout
+
+
+def test_frontend_auth_disabled_hides_logout():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("未安装 node，跳过前端 JS 冒烟测试")
+    tpl = TEMPLATE.read_text(encoding="utf-8")
+    payload = json.dumps(MOVIES, ensure_ascii=False).replace("</", "<\\/")
+    html = (tpl.replace("__MOVIES_JSON__", payload)
+               .replace("__PAGE_TITLE__", "测试片库")
+               .replace("__PAGE_SUBTITLE__", "副标题")
+               .replace("__AUTH_ENABLED__", "0"))
+    js = html.split("<script>", 1)[1].split("</script>", 1)[0]
+    tail = "function assert(c,m){ if(!c){ console.error('ASSERT FAILED:', m); process.exit(1); } }\n" \
+           "assert(__els['#logoutBtn'].hidden === true, 'logout hidden when auth disabled');\n" \
+           "console.log('FRONTEND_JS_OK');\n"
+    fd, path = tempfile.mkstemp(suffix=".js")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(PRELUDE + "\n" + js + "\n" + tail)
+        r = subprocess.run([node, path], capture_output=True, text=True, timeout=60)
+    finally:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+    assert r.returncode == 0, (r.stdout[-800:] + "\n" + r.stderr[-2000:])
+    assert "FRONTEND_JS_OK" in r.stdout

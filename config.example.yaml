@@ -57,6 +57,17 @@ server:
   # 站点对外基础 URL（可选，仅用于日志/通知回显）
   public_base_url: ""
 
+# ----------------------------- 访问登录（推荐开启） --------------------------
+# 设置 password 后，除登录页、/api/login、/api/health 与通知钩子外的所有页面、
+# API、海报、视频流与字幕都需要先登录（HttpOnly + SameSite=Lax 会话 Cookie）。
+# 因为服务会直接提供影片文件，强烈建议设置；可通过环境变量 MOVIEVAULT_AUTH_PASSWORD 覆盖。
+auth:
+  password: ""                 # 访问密码；留空则不启用登录（保持旧行为）
+  session_days: 7              # 登录会话有效天数
+  cookie_secure: false         # 通过 HTTPS 反向代理访问时设为 true（Cookie 仅 HTTPS 发送）
+  max_failed_attempts: 5       # 连续登录失败多少次后锁定该 IP
+  lockout_seconds: 300         # 锁定时长（秒）
+
 # ----------------------------- 定时调度 -------------------------------------
 scheduler:
   enabled: true

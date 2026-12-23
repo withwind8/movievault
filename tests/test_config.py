@@ -72,3 +72,34 @@ def test_validate_cron_format():
                 "network": {}, "douban": {"enabled": False}})
     with pytest.raises(ConfigError):
         validate(c)
+
+
+def test_auth_defaults_and_env_override(monkeypatch, tmp_path):
+    p = tmp_path / "c.yaml"
+    p.write_text("douban:\n  enabled: false\n", encoding="utf-8")
+    c = load_config(p)
+    assert c.auth.password == ""
+    assert c.auth.session_days == 7
+    assert c.auth.cookie_secure is False
+    assert c.auth.max_failed_attempts == 5
+    assert c.auth.lockout_seconds == 300
+
+    monkeypatch.setenv("MOVIEVAULT_AUTH_PASSWORD", "123456")  # 纯数字密码必须保持字符串
+    monkeypatch.setenv("MOVIEVAULT_AUTH_COOKIE_SECURE", "true")
+    monkeypatch.setenv("MOVIEVAULT_AUTH_SESSION_DAYS", "3")
+    c2 = load_config(p)
+    assert c2.auth.password == "123456"
+    assert c2.auth.cookie_secure is True
+    assert c2.auth.session_days == 3
+
+
+@pytest.mark.parametrize("auth", [
+    {"session_days": 0},
+    {"max_failed_attempts": 0},
+    {"lockout_seconds": -1},
+])
+def test_validate_rejects_bad_auth_settings(auth):
+    c = Config({"server": {"port": 8080}, "scheduler": {"mode": "interval"},
+                "network": {}, "douban": {"enabled": False}, "auth": auth})
+    with pytest.raises(ConfigError):
+        validate(c)

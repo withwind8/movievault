@@ -2,6 +2,7 @@
 
 模板为深色影院风格的卡片网格，支持多维筛选；此处只做数据注入与配置化
 文案替换。海报使用本地 /posters/{sid}.webp（服务内直接 serve，离线可用）。
+本地影片会附带可播放文件与同名字幕清单（仅序号/语言标签，不含服务器路径）。
 """
 from __future__ import annotations
 
@@ -13,6 +14,7 @@ from typing import Any, Dict, List
 
 from .config import Config
 from .db import Store
+from .media import list_subtitles, safe_local_path
 
 
 class Renderer:
@@ -24,6 +26,8 @@ class Renderer:
         self.template_path = Path(
             os.environ.get("MOVIEVAULT_TEMPLATE", "app/templates/index.html")
         )
+        self.lib_paths = [str(p) for p in (cfg.section("library").get("paths", []) or [])]
+        self.auth_enabled = bool(str(cfg.section("auth").get("password", "") or ""))
         # 默认输出到数据目录（持久化卷，可写）；可用 server.output_dir 覆盖。
         # 这样 Docker 中 /app 只读也不受影响，网页与数据同生命周期。
         out = cfg.section("server")
@@ -39,8 +43,9 @@ class Renderer:
             self.page_subtitle = f"本地收藏 + {tail} · 浏览 · 筛选 · 发现你的下一部好电影"
 
     def movies(self) -> List[Dict[str, Any]]:
-        """生成前端电影数据；海报 URL 指向本地文件。"""
+        """生成前端电影数据；海报 URL 指向本地文件，并附带字幕清单。"""
         rows = self.store.build_movies_view()
+        dir_cache: Dict[str, List[str]] = {}
         for m in rows:
             sid = m.get("subject_id", "")
             if sid in self.poster_paths:
@@ -48,6 +53,14 @@ class Renderer:
             elif m.get("cover", "").startswith("http"):
                 # 未下载的海报不用远程地址（豆瓣防盗链），置空走占位
                 m["cover"] = ""
+            # 本地影片：定位可播放文件并扫描同名字幕（缓存目录列举，避免重复 IO）
+            video_path = None
+            for rel in (m.get("files") or []):
+                video_path = safe_local_path(self.lib_paths, rel)
+                if video_path is not None:
+                    break
+            m["playable"] = video_path is not None
+            m["subtitles"] = list_subtitles(video_path, dir_cache) if video_path else []
         # 默认按评分、年份排序
         rows.sort(key=lambda m: (-(m.get("rating") or 0), -(m.get("year") or 0), m.get("title") or ""))
         return rows
@@ -59,6 +72,7 @@ class Renderer:
         out = tpl.replace("__MOVIES_JSON__", payload)
         out = out.replace("__PAGE_TITLE__", html.escape(self.page_title))
         out = out.replace("__PAGE_SUBTITLE__", html.escape(self.page_subtitle))
+        out = out.replace("__AUTH_ENABLED__", "1" if self.auth_enabled else "0")
         self.output_path.parent.mkdir(parents=True, exist_ok=True)
         self.output_path.write_text(out, encoding="utf-8")
         return self.output_path

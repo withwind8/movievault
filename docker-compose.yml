@@ -27,6 +27,7 @@ services:
       # 用环境变量覆盖敏感项/易变项，避免改配置文件（可选，优先级高于 config.yaml）
       # MOVIEVAULT_DOUBAN_USER_ID: "YOUR_DOUBAN_UID"
       # MOVIEVAULT_SERVER_API_TOKEN: "change-me"
+      # MOVIEVAULT_AUTH_PASSWORD: "change-me-strong-password"   # 访问登录密码（也可直接写在 config.yaml 的 auth.password）
       # MOVIEVAULT_LIBRARY_PATHS: "/movies"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8080/api/health',timeout=3)"]

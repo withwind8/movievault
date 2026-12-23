@@ -16,6 +16,9 @@
 - 📁 **本地影片扫描**：多目录、可配置扩展名与排除目录；自动解析文件名（中英片名 / 年份）。
 - 🎬 **豆瓣观影记录**：按账号 UID 拉取「已看」电影，含我的评分、观看日期、短评。
 - 🔖 **双标记**：每部片标记「已看 / 本地可看」，可组合筛选。
+- ▶️ **网页播放器**：卡片点击即播，HTML5 `<video>` 流式播放（支持拖动进度/HTTP Range）、播放进度记忆（下次续播）、音量/静音记忆、移动端全屏。
+- 💬 **字幕支持**：自动发现影片同目录同名的 `.srt` / `.ass` / `.vtt`（含 `.zh`、`.en`、`.chs` 等语言后缀），服务端转为 WebVTT 并自动匹配浏览器编码；播放器内可切换字幕/关闭，偏好本地保存。
+- 🔐 **访问登录**：在配置中设置预设访问密码后，整站（页面、API、海报、视频流、字幕）需登录才能访问；会话 Cookie 为 HttpOnly + SameSite=Lax，密码错误过多会按 IP 临时锁定。
 - 🔍 **多维筛选**：评分、年代、国家、语言、类型、观看状态、片源、文件夹（含子目录）；选项带数量并按数量降序，并列分类支持多选；关键词搜索；筛选与排序状态本地保存。
 - 🃏 **卡片信息清晰**：已看状态、我的星级、已看日期同行展示；滚动到底自动加载更多；排序可反复点击切换正/倒序，支持按本地文件时间排序。
 - 📱 **移动端友好**：筛选面板可折叠；向下滚动自动隐藏工具栏，留出浏览面积。
@@ -25,7 +28,7 @@
 - 🛡️ **反爬治理**：UA 轮换、请求节奏、指数退避、熔断冷却、随机参数、失败不落盘。
 - 🖼️ **海报本地化**：下载到数据卷，服务直接托管，规避豆瓣图片防盗链。
 - 🔔 **可选文件变化通知**：提供 Webhook 端点，外部工具可在文件变动时主动触发同步（不依赖，定时扫描始终兜底）。
-- 🧪 **充分测试**：覆盖配置、解析、匹配、存储、增量同步、渲染、API、日志；网络全部 mock。
+- 🧪 **充分测试**：覆盖配置、解析、匹配、存储、增量同步、渲染、API、日志、登录鉴权、媒体流/字幕转换、播放器前端交互；网络全部 mock。
 
 ---
 
@@ -37,11 +40,11 @@
 cd movie-vault
 python -m pip install -r requirements-dev.txt
 cp config.example.yaml config.yaml
-# 编辑 config.yaml：设置 library.paths、douban.user_id
+# 编辑 config.yaml：设置 library.paths、douban.user_id，并设置 auth.password（访问密码）
 
 # 启动服务（Web + 定时调度）
 python -m app serve
-# 打开 http://localhost:8080
+# 打开 http://localhost:8080 （会先进入登录页）
 ```
 
 ### 2. Docker 部署（首选：使用官方预构建镜像）
@@ -54,7 +57,7 @@ IMAGE=ghcr.io/withwind8/movievault:latest
 
 cp config.example.yaml config.yaml
 cp .env.example .env
-# 编辑 config.yaml（library.paths=/movies、douban.user_id）与 .env（宿主机影片目录、数据目录）
+# 编辑 config.yaml（library.paths=/movies、douban.user_id、auth.password）与 .env（宿主机影片目录、数据目录）
 docker pull "$IMAGE"
 docker run -d --name movievault --restart unless-stopped \
   -p 8080:8080 \
@@ -91,15 +94,22 @@ docker run -d --name movievault --restart unless-stopped \
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/` | 电影库网页 |
+| GET | `/login` | 登录页（启用访问密码时） |
+| POST | `/api/login` | 校验访问密码并下发会话 Cookie；失败过多返回 429 + `Retry-After` |
+| POST | `/api/logout` | 清除会话 Cookie |
+| GET | `/` | 电影库网页（启用访问密码且未登录时重定向到登录页） |
 | GET | `/posters/{sid}.webp` | 海报图片 |
+| GET | `/media/{sid}` | 影片视频流（支持 `Range` 拖动与 `HEAD`；`?download=1` 作为附件下载） |
+| GET | `/subtitles/{sid}/{n}.vtt` | 字幕（服务端从同目录 `.srt`/`.ass` 转 WebVTT） |
 | GET | `/api/status` | 同步状态与统计 |
 | GET | `/api/movies` | 电影数据 JSON |
-| GET | `/api/health` | 健康检查 |
-| POST | `/api/sync` | 手动触发同步（`{"force": true}` 可强制；需 `X-Api-Token`） |
-| POST | `/api/notify` | 文件变化通知钩子（需开启 notifier） |
+| GET | `/api/health` | 健康检查（始终公开，用于容器健康检查） |
+| POST | `/api/sync` | 手动触发同步（`{"force": true}` 可强制；需 `X-Api-Token` 或已登录） |
+| POST | `/api/notify` | 文件变化通知钩子（需开启 notifier，凭 `X-Notify-Token` 免登录） |
 
-> 除 `POST /api/sync` 与可选的 `/api/notify` 外，其余端点为公开只读。**如要暴露到公网，请先阅读 [`docs/DEPLOY.md`](docs/DEPLOY.md) 的「安全提示」**——建议置于 HTTPS 反向代理与访问鉴权之后，不要直接暴露 8080 端口。
+> 未设置 `auth.password` 时服务保持公开访问（除 `POST /api/sync` 与可选的 `/api/notify`）；设置后除 `/login`、`/api/login`、`/api/health` 与通知钩子外均需登录。**如要暴露到公网，请先阅读 [`docs/DEPLOY.md`](docs/DEPLOY.md) 的「安全提示」**——建议设置访问密码并置于 HTTPS 反向代理之后，不要直接暴露 8080 端口。
+
+**播放器说明**：网页播放器直接流式读取挂载的影片文件，浏览器能否解码取决于其内置解码器（MP4/H.264、WebM 等通常可直接播放；MKV/HEVC/部分音频编码可能无法播放）。无法播放时播放器会给出提示与「下载」按钮。字幕仅识别与影片**同目录、同主体名**的文件（如 `电影.mp4` 对应 `电影.srt`、`电影.zh.srt`、`电影.en.ass`），不会读取子目录。
 
 ---
 
@@ -111,6 +121,7 @@ docker run -d --name movievault --restart unless-stopped \
 MOVIEVAULT_DOUBAN_USER_ID=YOUR_DOUBAN_UID
 MOVIEVAULT_SERVER_PORT=8080
 MOVIEVAULT_LIBRARY_PATHS=/movies,/mnt/films
+MOVIEVAULT_AUTH_PASSWORD='一个足够长的随机密码'   # 启用访问登录
 ```
 
 完整配置项与含义见 [`config.example.yaml`](config.example.yaml) 与 [`docs/CONFIG.md`](docs/CONFIG.md)。

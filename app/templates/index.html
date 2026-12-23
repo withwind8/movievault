@@ -25,6 +25,12 @@
   .wrap{max-width:1360px;margin:0 auto;padding:0 24px}
 
   header{padding:44px 0 26px;position:relative}
+  .brand-row{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+  .logout-btn{
+    flex:none;margin-top:6px;background:var(--card);border:1px solid var(--line);color:var(--muted);
+    font-size:12px;padding:6px 12px;border-radius:9px;cursor:pointer;transition:.2s;white-space:nowrap;
+  }
+  .logout-btn:hover{color:var(--text);border-color:#3a4150}
   .brand{display:flex;align-items:center;gap:14px}
   .brand-mark{
     width:46px;height:46px;border-radius:13px;flex:none;
@@ -193,6 +199,67 @@
 
   footer{border-top:1px solid var(--line);padding:26px 0 40px;color:#5f6774;font-size:12px;text-align:center}
 
+  /* 卡片播放按钮（本地影片） */
+  .play-bar{
+    position:absolute;left:0;right:0;bottom:0;display:flex;justify-content:center;
+    padding:26px 8px 10px;background:linear-gradient(180deg,rgba(0,0,0,0),rgba(0,0,0,.72));
+    z-index:3;pointer-events:none;
+  }
+  .play-btn{
+    pointer-events:auto;display:inline-flex;align-items:center;gap:5px;
+    background:rgba(232,179,57,.94);color:#1a1300;font-size:12px;font-weight:700;
+    padding:6px 14px;border-radius:20px;cursor:pointer;user-select:none;
+    box-shadow:0 4px 14px rgba(0,0,0,.35);transition:transform .15s,background .15s;
+  }
+  .card:hover .play-btn{background:var(--accent2)}
+  .play-btn:hover{transform:scale(1.06)}
+  .play-btn:focus-visible{outline:2px solid #fff;outline-offset:2px}
+
+  /* 播放器模态 */
+  .player-modal{display:none;position:fixed;inset:0;z-index:100;align-items:center;justify-content:center;padding:20px}
+  .player-modal.open{display:flex}
+  .player-backdrop{position:absolute;inset:0;background:rgba(6,8,11,.88);backdrop-filter:blur(8px)}
+  .player-panel{
+    position:relative;z-index:1;width:min(1080px,100%);max-height:calc(100vh - 40px);
+    display:flex;flex-direction:column;background:#0b0d11;border:1px solid #2a2f3b;
+    border-radius:14px;overflow:hidden;box-shadow:0 24px 80px rgba(0,0,0,.6);
+  }
+  .player-head{display:flex;align-items:center;gap:10px;padding:10px 12px 10px 16px;border-bottom:1px solid #1e232d;background:#101319}
+  .player-title{flex:1;min-width:0;font-size:14px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .player-actions{display:flex;align-items:center;gap:8px;flex:none}
+  .player-sub{
+    height:32px;max-width:160px;background:#1a1e27;color:var(--text);border:1px solid #2a2f3b;
+    border-radius:8px;font-size:12px;padding:0 8px;outline:none;cursor:pointer;
+  }
+  .player-sub:disabled{opacity:.4;cursor:default}
+  .player-dl{
+    height:32px;display:inline-flex;align-items:center;padding:0 10px;border-radius:8px;
+    border:1px solid #2a2f3b;color:var(--muted);text-decoration:none;font-size:12px;white-space:nowrap;
+  }
+  .player-dl:hover{color:var(--accent);border-color:rgba(232,179,57,.5)}
+  .player-close{
+    width:32px;height:32px;border:none;border-radius:8px;background:transparent;color:var(--muted);
+    font-size:16px;cursor:pointer;line-height:1;
+  }
+  .player-close:hover{background:rgba(255,255,255,.08);color:var(--text)}
+  .player-body{position:relative;background:#000;flex:1;min-height:0;display:flex;align-items:center;justify-content:center}
+  #playerVideo{display:block;width:100%;max-height:calc(100vh - 110px);background:#000;outline:none}
+  .player-error{
+    position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
+    gap:10px;background:rgba(8,10,14,.93);color:var(--text);text-align:center;padding:28px;
+    font-size:13px;line-height:1.75;
+  }
+  .player-error[hidden]{display:none}
+  .player-error a{color:var(--accent);text-decoration:underline}
+  .player-toast{
+    position:absolute;left:50%;bottom:64px;transform:translateX(-50%);
+    background:rgba(10,12,16,.88);border:1px solid rgba(255,255,255,.14);color:var(--text);
+    font-size:12px;padding:7px 14px;border-radius:20px;pointer-events:none;white-space:nowrap;
+    opacity:0;transition:opacity .3s;
+  }
+  .player-toast.show{opacity:1}
+  body.modal-open{overflow:hidden}
+
   @media(max-width:720px){
     .wrap{padding:0 14px}
     header{padding:20px 0 14px}
@@ -228,18 +295,33 @@
     .info{padding:9px 9px 10px}
     .title{font-size:13px;min-height:35px}
     footer{padding:20px 0 30px}
+    .logout-btn{font-size:11px;padding:5px 9px}
+    .play-btn{font-size:11px;padding:5px 11px}
+    .player-modal{padding:0}
+    .player-panel{width:100%;height:100%;max-height:none;border-radius:0;border:none}
+    .player-head{padding:8px 8px 8px 12px;gap:6px}
+    .player-title{font-size:13px}
+    .player-actions{gap:5px}
+    .player-sub{max-width:104px;height:30px;font-size:11px;padding:0 6px}
+    .player-dl{height:30px;font-size:11px;padding:0 8px}
+    .player-close{width:30px;height:30px}
+    #playerVideo{max-height:calc(100vh - 92px)}
+    .player-toast{bottom:56px;font-size:11px}
   }
 </style>
 </head>
 <body>
 <div class="wrap">
   <header>
-    <div class="brand">
-      <div class="brand-mark">🎬</div>
-      <div>
-        <h1>__PAGE_TITLE__</h1>
-        <div class="sub">__PAGE_SUBTITLE__</div>
+    <div class="brand-row">
+      <div class="brand">
+        <div class="brand-mark">🎬</div>
+        <div>
+          <h1>__PAGE_TITLE__</h1>
+          <div class="sub">__PAGE_SUBTITLE__</div>
+        </div>
       </div>
+      <button class="logout-btn" id="logoutBtn" type="button" hidden>退出登录</button>
     </div>
     <div class="stats">
       <div class="stat"><b id="statTotal">0</b><span>部影片</span></div>
@@ -287,16 +369,47 @@
   <div class="more-wrap"><button class="more" id="moreBtn" style="display:none">加载更多</button></div>
 </div>
 
-<footer>数据来自豆瓣 · 本地电影库 + 观影记录整理 · 点击卡片可前往豆瓣详情</footer>
+<footer>数据来自豆瓣 · 本地电影库 + 观影记录整理 · 点击卡片前往豆瓣详情，点击「播放」在线观看</footer>
+
+<div class="player-modal" id="playerModal" aria-hidden="true">
+  <div class="player-backdrop" id="playerBackdrop"></div>
+  <div class="player-panel" role="dialog" aria-modal="true" aria-label="影片播放器">
+    <div class="player-head">
+      <div class="player-title" id="playerTitle"></div>
+      <div class="player-actions">
+        <select class="player-sub" id="playerSub" title="选择字幕" aria-label="选择字幕" disabled></select>
+        <a class="player-dl" id="playerDownload" href="#" download title="下载到本地播放">下载</a>
+        <button class="player-close" id="playerClose" type="button" aria-label="关闭播放器" title="关闭（Esc）">✕</button>
+      </div>
+    </div>
+    <div class="player-body">
+      <video id="playerVideo" controls playsinline preload="metadata"></video>
+      <div class="player-error" id="playerError" hidden></div>
+      <div class="player-toast" id="playerToast"></div>
+    </div>
+  </div>
+</div>
 
 <script>
 const MOVIES = __MOVIES_JSON__;
+const AUTH_ENABLED = __AUTH_ENABLED__;
 const STORE_KEY = 'movievault_ui_state_v1';
 const $ = s => document.querySelector(s);
 const grid = $('#grid');
 const filterPanel = $('#filterPanel');
 const filterToggle = $('#filterToggle');
 const toolbar = $('#toolbar');
+const playerModal = $('#playerModal');
+const playerVideo = $('#playerVideo');
+const playerTitle = $('#playerTitle');
+const playerSub = $('#playerSub');
+const playerError = $('#playerError');
+const playerToast = $('#playerToast');
+const playerDownload = $('#playerDownload');
+const playerClose = $('#playerClose');
+const playerBackdrop = $('#playerBackdrop');
+const PROGRESS_KEY = 'movievault_progress_v1';
+const PREF_KEY = 'movievault_player_pref_v1';
 const esc = s => String(s==null?'':s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const FILTER_KEYS = ['watch','local','rating','decade','country','lang','genre','folder'];
 const SORTS = ['rating','year','title','watched','mtime'];
@@ -548,8 +661,9 @@ function cardHTML(m){
   const myComment=(m.watched && m.comment)?`<div class="mine-comment" title="${esc(m.comment)}">“${esc(m.comment)}”</div>`:'';
   const tip=`${title}${m.watched?' · 已看'+(m.my_date?' '+m.my_date:''):''}${m.local?' · 本地可看':''}`;
   const link=m.url?`href="${esc(m.url)}" target="_blank" rel="noopener"`:'';
+  const playBar=m.playable?`<div class="play-bar"><span class="play-btn" role="button" tabindex="0" data-play="${esc(m.subject_id)}" aria-label="播放 ${title}">▶ 播放</span></div>`:'';
   return `<a class="card" ${link} title="${esc(tip)}">
-    <div class="poster">${poster}${ph}<div class="badges">${badges}</div><div class="score ${m.rating==null?'no':''}" style="color:${scoreColor(m.rating)}">${sc}</div></div>
+    <div class="poster">${poster}${ph}<div class="badges">${badges}</div><div class="score ${m.rating==null?'no':''}" style="color:${scoreColor(m.rating)}">${sc}</div>${playBar}</div>
     <div class="info">
       <div class="title">${title}</div>
       ${orig}
@@ -596,6 +710,178 @@ function closeFilterPanel(){
   filterToggle.classList.remove('active');
   filterToggle.setAttribute('aria-expanded','false');
   closeAllMenus();
+}
+
+/* ---------------- 网页播放器 ---------------- */
+let currentMovie = null;
+let lastSaveAt = 0;
+let toastTimer = null;
+
+function readJSON(key, fallback){
+  try{ const v = JSON.parse(localStorage.getItem(key) || 'null'); return v == null ? fallback : v; }
+  catch(e){ return fallback; }
+}
+function writeJSON(key, val){ try{ localStorage.setItem(key, JSON.stringify(val)); }catch(e){} }
+function progressMap(){ const m = readJSON(PROGRESS_KEY, {}); return (m && typeof m === 'object') ? m : {}; }
+function getProgress(sid){ const v = progressMap()[String(sid)]; return typeof v === 'number' && isFinite(v) ? v : 0; }
+function setProgress(sid, sec){
+  const m = progressMap();
+  if(sec > 10) m[String(sid)] = Math.round(sec); else delete m[String(sid)];
+  writeJSON(PROGRESS_KEY, m);
+}
+function clearProgress(sid){ const m = progressMap(); delete m[String(sid)]; writeJSON(PROGRESS_KEY, m); }
+function playerPref(){ const p = readJSON(PREF_KEY, {}); return (p && typeof p === 'object') ? p : {}; }
+function savePlayerPref(patch){ writeJSON(PREF_KEY, Object.assign(playerPref(), patch)); }
+function fmtTime(sec){
+  sec = Math.max(0, Math.floor(sec || 0));
+  const h = Math.floor(sec/3600), m = Math.floor((sec%3600)/60), s = sec%60;
+  const mm = String(m).padStart(2,'0'), ss = String(s).padStart(2,'0');
+  return h ? `${h}:${mm}:${ss}` : `${m}:${ss}`;
+}
+function showToast(text){
+  if(!playerToast) return;
+  playerToast.textContent = text;
+  playerToast.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(()=>playerToast.classList.remove('show'), 3200);
+}
+function applySubtitle(indexStr){
+  const tracks = playerVideo.textTracks || [];
+  for(let i=0;i<tracks.length;i++){
+    tracks[i].mode = (indexStr !== 'off' && String(i) === String(indexStr)) ? 'showing' : 'disabled';
+  }
+}
+function pickSubtitleIndex(m, prefSub){
+  const subs = m.subtitles || [];
+  if(!subs.length) return 'off';
+  if(prefSub === 'off') return 'off';
+  if(prefSub && prefSub !== 'auto'){
+    const byLang = subs.find(s => (s.lang || '') === prefSub);
+    if(byLang) return String(byLang.index);
+  }
+  const zh = subs.find(s => s.lang === 'zh') || subs[0];
+  return String(zh.index);
+}
+function openPlayer(sid){
+  const m = MOVIES.find(x => String(x.subject_id) === String(sid));
+  if(!m || !m.playable) return;
+  currentMovie = m;
+  const subs = m.subtitles || [];
+  playerTitle.textContent = (m.title || '未命名') + (m.year ? ` (${m.year})` : '');
+  playerError.hidden = true;
+  playerError.innerHTML = '';
+  playerVideo.pause();
+  while(playerVideo.firstChild) playerVideo.removeChild(playerVideo.firstChild);
+  subs.forEach(s => {
+    const tr = document.createElement('track');
+    tr.kind = 'subtitles';
+    tr.label = s.label;
+    tr.srclang = s.lang || 'und';
+    tr.src = `/subtitles/${encodeURIComponent(m.subject_id)}/${s.index}.vtt`;
+    playerVideo.appendChild(tr);
+  });
+  playerSub.innerHTML = '<option value="off">字幕：关</option>' + subs.map(s =>
+    `<option value="${s.index}">字幕：${esc(s.label)}</option>`).join('');
+  playerSub.disabled = subs.length === 0;
+  const pref = playerPref();
+  const want = pickSubtitleIndex(m, pref.sub);
+  playerSub.value = want;
+  playerDownload.href = `/media/${encodeURIComponent(m.subject_id)}?download=1`;
+  playerVideo.src = `/media/${encodeURIComponent(m.subject_id)}`;
+  playerVideo.load();
+  if(typeof pref.volume === 'number'){ try{ playerVideo.volume = Math.min(1, Math.max(0, pref.volume)); }catch(e){} }
+  if(typeof pref.muted === 'boolean'){ playerVideo.muted = pref.muted; }
+  applySubtitle(want);
+  playerModal.classList.add('open');
+  playerModal.setAttribute('aria-hidden','false');
+  document.body.classList.add('modal-open');
+  lastSaveAt = 0;
+  const p = playerVideo.play();
+  if(p && p.catch) p.catch(()=>{}); // 自动播放被浏览器拦截时用户可手动点播放
+}
+function closePlayer(){
+  if(!playerModal.classList.contains('open')) return;
+  if(currentMovie && playerVideo.currentTime > 10) setProgress(currentMovie.subject_id, playerVideo.currentTime);
+  try{ playerVideo.pause(); }catch(e){}
+  playerModal.classList.remove('open');
+  playerModal.setAttribute('aria-hidden','true');
+  document.body.classList.remove('modal-open');
+  while(playerVideo.firstChild) playerVideo.removeChild(playerVideo.firstChild);
+  playerVideo.removeAttribute('src');
+  try{ playerVideo.load(); }catch(e){}
+  playerError.hidden = true;
+  currentMovie = null;
+}
+function showPlayerError(){
+  if(!currentMovie) return;
+  const dl = `/media/${encodeURIComponent(currentMovie.subject_id)}?download=1`;
+  playerError.innerHTML = `<div>⚠️ 当前浏览器无法播放该视频</div><div>常见原因是 MKV / AVI / RMVB 封装或 HEVC(10bit) 编码不被浏览器支持。</div><div><a href="${dl}" download>下载到本地，用播放器观看</a></div>`;
+  playerError.hidden = false;
+}
+function bindPlayer(){
+  if(!playerModal || !playerVideo) return;
+  // 卡片上的 ▶ 播放按钮（阻止卡片本身跳转豆瓣）
+  grid.addEventListener('click', e => {
+    const pb = e.target.closest ? e.target.closest('[data-play]') : null;
+    if(pb){ e.preventDefault(); e.stopPropagation(); openPlayer(pb.getAttribute('data-play')); }
+  });
+  grid.addEventListener('keydown', e => {
+    if(e.key !== 'Enter' && e.key !== ' ') return;
+    const pb = e.target.closest ? e.target.closest('[data-play]') : null;
+    if(pb){ e.preventDefault(); e.stopPropagation(); openPlayer(pb.getAttribute('data-play')); }
+  });
+  playerClose.addEventListener('click', closePlayer);
+  playerBackdrop.addEventListener('click', closePlayer);
+  document.addEventListener('keydown', e => {
+    if(e.key === 'Escape' && playerModal.classList.contains('open')) closePlayer();
+  });
+  playerSub.addEventListener('change', () => {
+    const val = playerSub.value;
+    applySubtitle(val);
+    if(val === 'off'){ savePlayerPref({ sub:'off' }); return; }
+    const m = currentMovie;
+    const sub = m && (m.subtitles || []).find(s => String(s.index) === String(val));
+    savePlayerPref({ sub: sub ? (sub.lang || 'auto') : 'auto' });
+  });
+  playerVideo.addEventListener('loadedmetadata', () => {
+    if(!currentMovie) return;
+    const saved = getProgress(currentMovie.subject_id);
+    const dur = playerVideo.duration;
+    if(saved > 10 && (!isFinite(dur) || saved < dur - 15)){
+      try{
+        playerVideo.currentTime = saved;
+        showToast(`已从上次进度 ${fmtTime(saved)} 继续播放`);
+      }catch(e){}
+    }
+  });
+  playerVideo.addEventListener('timeupdate', () => {
+    if(!currentMovie) return;
+    const now = Date.now();
+    if(now - lastSaveAt < 5000) return;
+    lastSaveAt = now;
+    setProgress(currentMovie.subject_id, playerVideo.currentTime);
+  });
+  playerVideo.addEventListener('ended', () => {
+    if(currentMovie) clearProgress(currentMovie.subject_id);
+  });
+  playerVideo.addEventListener('error', () => {
+    if(currentMovie && playerVideo.getAttribute('src')) showPlayerError();
+  });
+  playerVideo.addEventListener('volumechange', () => {
+    savePlayerPref({ volume: Math.round(playerVideo.volume * 100) / 100, muted: !!playerVideo.muted });
+  });
+}
+function bindLogout(){
+  const btn = $('#logoutBtn');
+  if(!btn || !AUTH_ENABLED) return;
+  btn.hidden = false;
+  btn.addEventListener('click', async () => {
+    try{
+      await fetch('/api/logout', {method:'POST', credentials:'same-origin',
+        headers:{'Content-Type':'application/json'}, body:'{}'});
+    }catch(e){}
+    location.href = '/login';
+  });
 }
 function bind(){
   let t; $('#q').addEventListener('input',e=>{clearTimeout(t);t=setTimeout(()=>{state.q=e.target.value.trim();render();},200);});
@@ -673,7 +959,7 @@ function bind(){
     });
   },{passive:true});
 }
-initStats(); initMultiMode(); initFilterControls(); bind(); render();
+initStats(); initMultiMode(); initFilterControls(); bind(); bindLogout(); bindPlayer(); render();
 </script>
 </body>
 </html>

@@ -43,6 +43,9 @@ def cfg(tmp_path):
                     "poster_workers": 2, "user_agents": []},
         "notifier": {"enabled": False, "webhook_path": "/api/notify",
                      "debounce_seconds": 0.1, "notify_token": ""},
+        # 默认不启用访问密码（与内置默认一致），需要登录的测试会覆盖 password
+        "auth": {"password": "", "session_days": 7, "cookie_secure": False,
+                 "max_failed_attempts": 5, "lockout_seconds": 300},
         "logging": {"level": "INFO", "file": ""},
     })
 
