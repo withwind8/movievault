@@ -1,7 +1,9 @@
 # MovieVault · 个人电影库服务
 
 [![CI & Docker Image](https://github.com/withwind8/movievault/actions/workflows/ci.yml/badge.svg)](https://github.com/withwind8/movievault/actions/workflows/ci.yml)
-[![GHCR](https://img.shields.io/badge/ghcr.io-withwind8%2Fmovievault-blue)](https://github.com/withwind8/movievault/pkgs/container/movievault)
+[![Tests & Coverage](https://img.shields.io/badge/tests%20%26%20coverage-Actions-blue?logo=githubactions)](https://github.com/withwind8/movievault/actions/workflows/ci.yml)
+[![GHCR](https://img.shields.io/badge/ghcr.io-withwind8%2Fmovievault-blue?logo=docker)](https://github.com/withwind8/movievault/pkgs/container/movievault)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
 一个轻量的自托管服务：自动扫描本地影片文件、同步豆瓣观影记录，生成并托管一个**美观、可多维筛选**的电影网页，并按配置的节奏**增量更新**。
 
@@ -140,17 +142,9 @@ python -m pip install -r requirements-dev.txt
 pytest -q --cov=app --cov-report=term-missing
 ```
 
-**最新测试结果**（Python 3.13 本地实测，CI 使用 Python 3.11）：
+测试结果与覆盖率以 [GitHub Actions 最新运行](https://github.com/withwind8/movievault/actions/workflows/ci.yml)为准（含 `coverage-report` Artifact 与 Step Summary），不在此处手工维护数字。
 
-| 项目 | 结果 |
-| --- | --- |
-| 通过情况 | **65 passed, 0 failed** |
-| 覆盖率 | **75%**（1478 语句 / 368 未覆盖，`pytest-cov` 统计） |
-| 网络依赖 | 全部 mock，无外网调用 |
-
-GitHub Actions（[`.github/workflows/ci.yml`](.github/workflows/ci.yml)）在每次 push / PR 时自动执行 pytest 并上传覆盖率报告（Artifact + Step Summary）；`master`/`main` 分支和 `v*` 标签通过后自动用 Buildx 构建并推送镜像到 **GHCR** `ghcr.io/withwind8/movievault`（标签含 `latest`、分支名、SHA、语义化版本）。若仓库配置了 Secrets `DOCKERHUB_USERNAME` 与 `DOCKERHUB_TOKEN`，会同时推送到 Docker Hub。详见 [`docs/TEST.md`](docs/TEST.md) 与 [`docs/BUILD.md`](docs/BUILD.md)。
-
-**CI/CD 实测状态（2026-12-23，run `51333571506`）**：`Pytest + Coverage`（65 passed，75% coverage）与 `Build & Push Image` 均 `success`；覆盖率 Artifact 已上传；GHCR 已发布 `latest`、`master` 及 SHA 标签，匿名可拉取。
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) 在每次 push / PR 时自动执行 pytest + 覆盖率；`master`/`main` 分支和 `v*` 标签通过后自动用 Buildx 构建并推送镜像到 [GHCR](https://github.com/withwind8/movievault/pkgs/container/movievault)（标签含 `latest`、分支名、SHA、语义化版本）。若配置了 Secrets `DOCKERHUB_USERNAME` 与 `DOCKERHUB_TOKEN`，会同时推送到 Docker Hub。详见 [`docs/TEST.md`](docs/TEST.md) 与 [`docs/BUILD.md`](docs/BUILD.md)。
 
 ---
 
