@@ -104,7 +104,7 @@ docker run -d --name movievault --restart unless-stopped \
 | GET | `/api/status` | 同步状态与统计 |
 | GET | `/api/movies` | 电影数据 JSON |
 | GET | `/api/health` | 健康检查（始终公开，用于容器健康检查） |
-| POST | `/api/sync` | 手动触发同步（`{"force": true}` 可强制；需 `X-Api-Token` 或已登录） |
+| POST | `/api/sync` | 手动触发同步，支持 `{"mode": "all\|local\|online\|posters"}` 与 `{"force": true}`；需 `X-Api-Token` 或已登录（页面右上角「↻ 同步」按钮即调用此接口） |
 | POST | `/api/notify` | 文件变化通知钩子（需开启 notifier，凭 `X-Notify-Token` 免登录） |
 
 > 未设置 `auth.password` 时服务保持公开访问（除 `POST /api/sync` 与可选的 `/api/notify`）；设置后除 `/login`、`/api/login`、`/api/health` 与通知钩子外均需登录。**如要暴露到公网，请先阅读 [`docs/DEPLOY.md`](docs/DEPLOY.md) 的「安全提示」**——建议设置访问密码并置于 HTTPS 反向代理之后，不要直接暴露 8080 端口。

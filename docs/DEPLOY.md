@@ -113,19 +113,23 @@ docker rm -f movievault
 # 再按第二节的 docker run 命令重新创建容器
 ```
 
-也可手动触发（需 token）：
+也可手动触发（需 token 或已登录会话），支持分模式同步：
 
 ```bash
 curl -X POST http://<主机IP>:8080/api/sync \
   -H "X-Api-Token: 你的token" \
-  -H "Content-Type: application/json" -d '{}'
+  -H "Content-Type: application/json" -d '{"mode": "all"}'
 ```
+
+`mode` 可选：`all`（默认，全部）、`local`（仅本地文件扫描/匹配/统计）、`online`（仅豆瓣已看/评分/海报，跳过本地扫描）、`posters`（仅补齐缺失海报）。另可加 `"force": true` 强制刷新已看与评分。
+
+页面右上角「↻ 同步」按钮（仅登录态显示）提供上述四种模式，完成后弹出结果摘要并刷新页面；同一时刻只允许一个同步任务运行，重复触发会返回「同步正在进行中」。
 
 每次同步结束，日志会输出一行摘要，例如：
 
 ```
-[2026-12-23 13:00:00] [scheduler] 开始同步
-[2026-12-23 13:00:02] [sync] 同步完成（2.1s）: 本地新增1（新片.mp4）；已看新增2（片A、片B）；评分变化1（片C 7.1→7.2）；海报新增2；页面已重建 | 本地 209 部 / 已看 1597 条
+[2026-12-24 13:00:00] [scheduler] 开始同步
+[2026-12-24 13:00:02] [sync] 同步完成（2.1s）: 本地新增1（新片.mp4）；纠正匹配1（平安夜.Silent.Night.2002...mp4: 34951617→1407149）；海报地址补齐13；海报新增13；页面已重建 | 本地 209 部 / 已看 1597 条
 ```
 
 无变化时显示 `无变化 | 本地 ... 部 / 已看 ... 条`。
@@ -161,7 +165,7 @@ curl -X POST http://<主机IP>:8080/api/notify \
 A：检查 `douban.user_id` 是否正确、`douban.enabled` 是否为 true；看 `docker compose logs` 中的同步摘要与提示。被限流时调大 `network.request_delay` 与 `circuit_cooldown`。
 
 **Q：海报显示不出来？**
-A：首次同步会下载海报；确认 `./data/posters/` 有文件、`/api/movies` 返回的 `cover` 以 `/posters/` 开头。
+A：首次同步会下载海报；确认 `./data/posters/` 有文件、`/api/movies` 返回的 `cover` 以 `/posters/` 开头。同步会自动为缺少 `cover_url` 的影片从豆瓣详情补取海报地址；若同步摘要提示「海报地址获取失败」（个别豆瓣条目详情接口返回 403，且已从搜索索引移除），可手动下载该片海报，命名为 `{subject_id}.webp` 放入 `./data/posters/`，刷新页面即可（同步不会覆盖已存在的大于 500 字节的海报文件）。
 
 **Q：端口冲突？**
 A：改 `.env` 的 `MOVIELIB_HOST_PORT`（冒号左侧），如 `8081`。

@@ -10,12 +10,12 @@ pytest --cov=app --cov-report=term-missing   # 覆盖率
 pytest tests/test_db.py -v   # 单个文件
 ```
 
-## 最新测试结果（2026-12-23，播放器与访问登录上线后）
+## 最新测试结果（2026-12-24，权威 ID 纠正、海报补齐、分模式同步与筛选/播放器优化后）
 
 | 项目 | 结果 |
 | --- | --- |
-| 测试总数 | **126 passed, 1 skipped**（跳过项为 Windows 本地无法创建符号链接的用例，Linux CI 会实际执行） |
-| 覆盖率 | **81%**（2023 语句 / 386 未覆盖） |
+| 测试总数 | **129 passed, 1 skipped**（跳过项为 Windows 本地无法创建符号链接的用例，Linux CI 会实际执行） |
+| 覆盖率 | **82%**（2097 语句 / 376 未覆盖） |
 | 执行环境 | Python 3.13 本地实测；CI 使用 Python 3.11；前端冒烟用例需本机有 `node`（无则自动 skip） |
 | 命令 | `pytest -q --cov=app --cov-report=term-missing` |
 
@@ -27,19 +27,19 @@ pytest tests/test_db.py -v   # 单个文件
 | `app/renderer.py` | 98% |
 | `app/db.py` | 95% |
 | `app/scanner.py` | 95% |
-| `app/media.py` | 93% |
 | `app/models.py` | 94% |
-| `app/matcher.py` | 92% |
+| `app/media.py` | 93% |
 | `app/config.py` | 90% |
+| `app/matcher.py` | 85% |
 | `app/sync.py` | 85% |
 | `app/server.py` | 83% |
-| `app/http_client.py` | 78% |
-| `app/douban_service.py` | 77% |
+| `app/http_client.py` | 82% |
+| `app/douban_service.py` | 85% |
 | `app/__main__.py` / `app/scheduler.py` | 0%（CLI 入口与守护线程，通过真实容器端到端验证） |
 
 每次 push / PR 由 `.github/workflows/ci.yml` 自动执行上述命令，覆盖率报告以 Artifact 和 Step Summary 形式保留。
 
-**CI 验证（2026-12-23，run `51369263107`，commit `635ba77`）**：`Pytest + Coverage`（**127 passed，81% coverage**，Linux 下符号链接用例实际执行）与 `Build & Push Image` 均 `success`，新镜像已推送 GHCR（`latest`、`master`、`sha-635ba77`）。
+**CI 验证（2026-12-24，run `51524032490`，commit `9b5b80b`）**：`Pytest + Coverage`（**130 passed，82% coverage**，Linux 下符号链接用例实际执行）与 `Build & Push Image` 均 `success`，新镜像已推送 GHCR（`latest`、`master`、`sha-9b5b80b`）。
 
 ## 测试哲学
 
@@ -60,12 +60,12 @@ pytest tests/test_db.py -v   # 单个文件
 | `test_http_client.py` | 请求节奏、熔断、重试、空结果 vs 网络失败、UA/Referer |
 | `test_douban_service.py` | 指纹变化检测、已看增/删/改评分、零变化零请求、本地匹配、评分刷新 |
 | `test_renderer_server.py` | 数据注入、本地海报优先、播放/字幕元数据与 `AUTH_ENABLED` 注入、API 端点 |
-| `test_sync.py` | 同步摘要日志（有变化 / 无变化）、同步引擎端到端（mock 网络） |
+| `test_sync.py` | 同步摘要日志（有变化 / 无变化）、同步引擎端到端、权威 ID 纠正已有错配、缺失海报地址补取、分模式同步（mock 网络） |
 | `test_logutil.py` | 日志行格式与本地时间戳 |
 | `test_auth.py` | 密码校验、会话令牌签发/过期/篡改/改密失效、Cookie 属性、登录限速与成功清零 |
 | `test_media.py` | Range 解析（有效/越界/语法错误）、路径安全与符号链接逃逸拒绝、MIME、字幕发现/语言标签/去重/缓存、编码探测、SRT/ASS→WebVTT |
-| `test_player_http.py` | 登录前后各端点权限、302/401、429 锁定、安全响应头、Range 206/416、HEAD、附件下载、字幕 VTT 输出、`/api/sync` 鉴权、`/api/notify` token |
-| `test_frontend_js.py` | 播放器前端交互：播放按钮打开模态、字幕选择与偏好保存、进度保存/续播提示、错误兜底与下载链接、关闭/Esc、排序状态保存、未启用登录时隐藏退出按钮 |
+| `test_player_http.py` | 登录前后各端点权限、302/401、429 锁定、安全响应头、Range 206/416、HEAD、附件下载、字幕 VTT 输出、`/api/sync` 鉴权与 mode 校验、`/api/notify` token |
+| `test_frontend_js.py` | 播放器前端交互：播放按钮打开模态、字幕选择与偏好保存、进度保存/续播提示、错误兜底与下载链接、关闭/Esc、排序状态保存、筛选默认/清空/全选、分组排序、播放器单行信息与同步按钮 |
 
 ## 关键回归用例
 
@@ -82,6 +82,8 @@ pytest tests/test_db.py -v   # 单个文件
 - **Range 语义**：合法范围返回 206 与正确的 `Content-Range`/`Content-Length`；越界或非法返回 416；`HEAD` 不输出响应体。
 - **字幕转换**：GB18030/Big5/UTF-16 编码的 SRT/ASS 均可正确解码并输出为合法 WebVTT。
 - **前端播放器**：点击播放不触发卡片跳转；默认选中中文字幕；找不到中文字幕时回退到首个字幕；进度仅在 >10s 时保存并可自动恢复。
+- **权威 ID 纠错**：修改 `id_overrides` 后，已登记的本地文件错配会被纠正，且绝不回退到搜索接口。
+- **分组排序**：「最近看过」的正序/倒序都把已看影片排在前面；「本地时间」都把有本地文件的影片排在前面。
 
 ## 新增功能时
 

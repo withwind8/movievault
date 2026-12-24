@@ -38,7 +38,11 @@
 | `sync_my_rating` | `true` | 是否读取我的评分/短评/日期 |
 | `id_overrides` | `{}` | 权威 ID 覆盖：`片名关键词: subject_id`。搜索错配时用它兜底 |
 
-> **重要**：`id_overrides` 解决「按片名搜索不可靠」的问题。若某部老版电影被新版淹没，在文件名的关键词映射到正确的豆瓣 ID 即可，程序会优先用 ID 直接取详情，绝不再走搜索。
+> **重要**：`id_overrides` 解决「按片名搜索不可靠」的问题。若某部老版电影被新版淹没，把**文件名中足够独特的子串**映射到正确的豆瓣 ID 即可，程序会优先用 ID 直接取详情，绝不再走搜索（即使详情请求失败也不会回退搜索）。
+>
+> 修改或新增该映射后，下一次同步（页面右上角「↻ 同步」或定时同步）会自动纠正**已登记本地文件**的错配，并在同步摘要中记录「纠正匹配N」，无需删除重建数据库。
+>
+> 由于豆瓣 `subject_abstract` 接口已不再返回 `cover` 字段，走权威 ID 匹配的影片可能没有 `cover_url`；同步时会自动调用 rexxar 影片详情补取海报地址并下载缺失海报（单次最多补 30 部，避免触发限流）。若个别条目被豆瓣接口 403 拦截，同步报告会列出「海报地址获取失败」，可手动将海报文件放到 `poster_dir/{subject_id}.webp`。
 
 ## storage（数据存储）
 
@@ -77,7 +81,7 @@
 - 会话令牌为 `过期时间.HMAC-SHA256` 的无状态签名串，签名密钥由密码派生，**修改密码后所有旧会话立即失效**。
 - Cookie 属性：`HttpOnly; SameSite=Lax; Path=/`（`cookie_secure=true` 时附加 `Secure`）。
 - 登录失败按来源 IP 计数并指数/定时锁定；成功后清零。反向代理后部署时注意 `X-Forwarded-For` 不会被信任（只取连接来源 IP）。
-- 后台同步接口 `POST /api/sync`：配置了 `server.api_token` 时仍可用 `X-Api-Token` 直接调用；未配置时需先登录。
+- 后台同步接口 `POST /api/sync`：配置了 `server.api_token` 时仍可用 `X-Api-Token` 直接调用；未配置时需先登录。支持 `{"mode": "all|local|online|posters", "force": false}` 分模式执行；页面右上角「↻ 同步」按钮即调用此接口（仅登录态显示）。
 - 可用环境变量 `MOVIEVAULT_AUTH_PASSWORD` 覆盖密码，避免把明文写进 `config.yaml`（例如放在 `.env` 或容器 Secret 中）。
 
 ## scheduler（定时调度）
