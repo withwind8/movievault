@@ -154,6 +154,9 @@ def test_endpoints_require_login_then_succeed(player_server):
 
     status, headers, _, body = c.req("GET", "/posters/42.webp", auth)
     assert status == 200 and body == FAKE_POSTER and headers["content-type"] == "image/webp"
+    assert headers["cache-control"] == "private, no-cache" and headers.get("etag")
+    status, _, _, body = c.req("GET", "/posters/42.webp", {**auth, "If-None-Match": headers["etag"]})
+    assert status == 304 and body == b""
     # 历史误存的 HTML 海报不得作为图片返回
     status, _, _, _ = c.req("GET", "/posters/43.webp", auth)
     assert status == 404

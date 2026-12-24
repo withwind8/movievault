@@ -217,11 +217,20 @@ class WebServer:
                     return
                 fp = self.poster_dir / name
                 if fp.is_file() and fp.stat().st_size > 0:
+                    st = fp.stat()
+                    etag = f'"{st.st_mtime_ns}-{st.st_size}"'
+                    # 海报可能被重下修复，用 ETag 让浏览器每次校验，命中则 304
+                    if h.headers.get("If-None-Match") == etag:
+                        h.send_response(304)
+                        h.send_header("ETag", etag)
+                        h.send_header("Cache-Control", "private, no-cache")
+                        h.end_headers()
+                        return
                     data = fp.read_bytes()
                     ctype = image_mime(data, min_bytes=1)
                     if ctype:
                         self._send(h, 200, data, ctype,
-                                   {"Cache-Control": "private, max-age=86400"})
+                                   {"Cache-Control": "private, no-cache", "ETag": etag})
                         return
                 self._not_found(h)
             elif path == "/api/status":
