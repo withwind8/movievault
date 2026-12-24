@@ -72,6 +72,8 @@ class SyncEngine:
         if report.local_removed:
             names = [os.path.basename(p) for p in report.local_removed]
             parts.append(f"本地移除{len(names)}（{self._brief(names)}）")
+        if report.local_rematched:
+            parts.append(f"纠正匹配{len(report.local_rematched)}（{self._brief(report.local_rematched)}）")
         if report.watched_added:
             parts.append(f"已看新增{report.watched_added}（{self._brief(report.watched_added_titles)}）")
         if report.watched_updated:
@@ -80,6 +82,8 @@ class SyncEngine:
             parts.append(f"已看移除{report.watched_removed}（{self._brief(report.watched_removed_titles)}）")
         if report.ratings_changed:
             parts.append(f"评分变化{report.ratings_changed}（{self._brief(report.rating_changes)}）")
+        if report.posters_resolved:
+            parts.append(f"海报地址补齐{report.posters_resolved}")
         if report.posters_downloaded:
             parts.append(f"海报新增{report.posters_downloaded}")
         if rebuilt and parts:
@@ -93,8 +97,19 @@ class SyncEngine:
         if report.errors:
             self._log_line(f"提示 {len(report.errors)} 条: {self._brief(report.errors, 2)}")
 
-    def run(self, *, force: bool = False, rebuild: Optional[bool] = None) -> SyncOutcome:
-        """执行一次同步。force=True 时强制全量刷新已看与评分。"""
+    def run(self, *, force: bool = False, rebuild: Optional[bool] = None,
+            mode: str = "all") -> SyncOutcome:
+        """执行一次同步。
+
+        mode:
+          all     - 本地扫描 + 豆瓣已看/评分 + 海报 + 重建（默认）
+          local   - 仅本地文件扫描、匹配与统计刷新 + 重建
+          online  - 仅豆瓣已看/评分与海报 + 重建（跳过本地扫描）
+          posters - 仅补齐缺失海报 + 重建
+        force=True 时强制全量刷新已看与评分。
+        """
+        if mode not in ("all", "local", "online", "posters"):
+            return SyncOutcome(ok=False, report=SyncReport(errors=[f"未知同步模式: {mode}"]))
         if not self._lock.acquire(blocking=False):
             return SyncOutcome(ok=False, report=SyncReport(errors=["同步正在进行中"]))
         self._running = True
@@ -102,31 +117,42 @@ class SyncEngine:
         rebuilt = False
         report = SyncReport(started_at=now_str())
         try:
-            lib = self.cfg.section("library")
-            # 1) 本地文件扫描（零网络）
-            current = scan_paths(
-                lib.get("paths", []), lib.get("video_extensions", []), lib.get("exclude_dirs", []),
-            )
-            known = self.store.all_local_paths()
-            added, removed = diff_files(current, known)
-            report.local_added = added
-            report.local_removed = removed
-            if removed:
-                self.store.delete_local_files(removed)
-            for path in added:
-                lf = current[path]
-                self.douban.match_local(lf, report)
-                self.store.upsert_local_file(lf)
-            # 已存在文件也刷新 size/mtime（供「本地文件时间」排序使用），不重复走豆瓣匹配
-            unchanged = sorted(set(current) - set(added))
-            self.store.refresh_local_stats([(p, current[p].size, current[p].mtime) for p in unchanged])
+            do_local = mode in ("all", "local")
+            do_online = mode in ("all", "online")
+            do_posters = mode in ("all", "online", "posters")
+            local_count: Optional[int] = None
+
+            if do_local:
+                lib = self.cfg.section("library")
+                # 1) 本地文件扫描（零网络）
+                current = scan_paths(
+                    lib.get("paths", []), lib.get("video_extensions", []), lib.get("exclude_dirs", []),
+                )
+                local_count = len(current)
+                known = self.store.all_local_paths()
+                added, removed = diff_files(current, known)
+                report.local_added = added
+                report.local_removed = removed
+                if removed:
+                    self.store.delete_local_files(removed)
+                for path in added:
+                    lf = current[path]
+                    self.douban.match_local(lf, report)
+                    self.store.upsert_local_file(lf)
+                # 已存在文件也刷新 size/mtime（供「本地文件时间」排序使用），不重复走豆瓣匹配
+                unchanged = sorted(set(current) - set(added))
+                self.store.refresh_local_stats([(p, current[p].size, current[p].mtime) for p in unchanged])
+                # id_overrides 变更立即纠正已有文件的错配
+                self.douban.reconcile_overrides(report)
 
             # 2) 豆瓣已看 + 评分（增量）
-            self.douban.sync_watched(report, force=force)
-            self.douban.refresh_ratings(report, force=force)
+            if do_online:
+                self.douban.sync_watched(report, force=force)
+                self.douban.refresh_ratings(report, force=force)
 
             # 3) 海报（只补缺失）
-            self.douban.sync_posters(report)
+            if do_posters:
+                self.douban.sync_posters(report)
 
             # 4) 重建网页
             do_rebuild = rebuild
@@ -136,10 +162,10 @@ class SyncEngine:
                 self.renderer.render()
                 rebuilt = True
 
-            self.store.set_states({
-                "last_sync": now_str(),
-                "local_files": len(current),
-            })
+            states = {"last_sync": now_str()}
+            if local_count is not None:
+                states["local_files"] = local_count
+            self.store.set_states(states)
             report.finished_at = now_str()
             outcome = SyncOutcome(ok=True, report=report)
             self._last_outcome = outcome

@@ -116,6 +116,28 @@ def override_sid(file_or_title: str, overrides: Dict[str, str]) -> Optional[str]
     return hit
 
 
+def _cover_url_of(sub: Dict[str, Any]) -> str:
+    """兼容 abstract / rexxar detail 多种海报字段。"""
+    for key in ("cover", "cover_url"):
+        val = sub.get(key)
+        if isinstance(val, str) and val.startswith("http"):
+            return val
+        if isinstance(val, dict):
+            for k in ("normal", "large", "url"):
+                u = val.get(k)
+                if isinstance(u, str) and u.startswith("http"):
+                    return u
+    pic = sub.get("pic")
+    if isinstance(pic, str) and pic.startswith("http"):
+        return pic
+    if isinstance(pic, dict):
+        for k in ("normal", "large", "url"):
+            u = pic.get(k)
+            if isinstance(u, str) and u.startswith("http"):
+                return u
+    return ""
+
+
 def parse_abstract(subject_id: str, sub: Dict[str, Any], *, filename: str = "",
                    title_hint: str = "", source: str = "douban") -> Dict[str, Any]:
     """把 subject_abstract 返回对象规范化为 Movie 可 upsert 的字典。
@@ -159,7 +181,7 @@ def parse_abstract(subject_id: str, sub: Dict[str, Any], *, filename: str = "",
         "languages": langs,
         "directors": list(sub.get("directors") or [])[:5],
         "actors": list(sub.get("actors") or [])[:5],
-        "cover_url": sub.get("cover") or "",
+        "cover_url": _cover_url_of(sub),
         "url": f"https://movie.douban.com/subject/{subject_id}/",
         "duration": sub.get("duration") or "",
         "summary": short.get("content", "") if isinstance(short, dict) else "",

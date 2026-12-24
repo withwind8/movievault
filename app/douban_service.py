@@ -25,7 +25,7 @@ from .config import Config
 from .db import Store, now_str
 from .http_client import DoubanHTTP
 from .matcher import (
-    infer_languages, norm_regions, override_sid, parse_abstract,
+    _cover_url_of, infer_languages, norm_regions, override_sid, parse_abstract,
     pick_best,
 )
 from .models import LocalFile, Movie, WatchedRecord
@@ -40,6 +40,7 @@ class SyncReport:
     local_added: List[str] = field(default_factory=list)
     local_removed: List[str] = field(default_factory=list)
     local_matched: List[str] = field(default_factory=list)
+    local_rematched: List[str] = field(default_factory=list)
     watched_changed: bool = False
     watched_count: int = 0
     watched_added: int = 0
@@ -52,6 +53,8 @@ class SyncReport:
     ratings_changed: int = 0
     rating_changes: List[str] = field(default_factory=list)
     posters_downloaded: int = 0
+    posters_resolved: int = 0
+    poster_errors: List[str] = field(default_factory=list)
     errors: List[str] = field(default_factory=list)
 
     def as_dict(self) -> Dict[str, Any]:
@@ -252,17 +255,19 @@ class DoubanService:
         """为单个本地文件匹配 subject_id 并补全详情。"""
         fname = os.path.basename(lf.path)
         parsed = parse_filename(lf.path)
-        # 1) 权威 ID 覆盖（最高优先级，杜绝搜索错配）
+        # 1) 权威 ID 覆盖（最高优先级，杜绝搜索错配；即使详情请求失败也绝不回退搜索）
         sid = override_sid(lf.path, self.overrides)
         if sid:
             sub = self.http.abstract(sid)
+            lf.subject_id = sid
             if sub:
                 data = parse_abstract(sid, sub, filename=fname, title_hint=parsed.display_cn, source="manual")
                 data["title"] = data["title"] or lf.display_cn
                 self.store.upsert_movie(Movie(**data))
-                lf.subject_id = sid
                 report.local_matched.append(lf.path)
-                return
+            else:
+                report.errors.append(f"权威ID详情抓取失败: {lf.path} (id={sid})")
+            return
         # 2) 搜索候选 + 年份打分
         queries = [q for q in (parsed.cn, (parsed.en + " " + str(parsed.year)) if parsed.en and parsed.year else parsed.en) if q]
         best: Optional[Dict[str, Any]] = None
@@ -287,6 +292,21 @@ class DoubanService:
             report.local_matched.append(lf.path)
         else:
             report.errors.append(f"详情抓取失败: {lf.path} (id={cand_id})")
+
+    def reconcile_overrides(self, report: SyncReport) -> None:
+        """纠正已登记本地文件的权威 ID 错配（新增/修改 id_overrides 后立即生效）。"""
+        if not self.overrides:
+            return
+        for lf in self.store.all_local_files():
+            want = override_sid(lf.path, self.overrides)
+            if not want or lf.subject_id == want:
+                continue
+            old = lf.subject_id or "未匹配"
+            lf.subject_id = ""
+            self.match_local(lf, report)
+            if lf.subject_id == want:
+                self.store.upsert_local_file(lf)
+                report.local_rematched.append(f"{os.path.basename(lf.path)}: {old}→{want}")
 
     # ---------------------------- 评分刷新 --------------------------------
     def refresh_ratings(self, report: SyncReport, *, force: bool = False) -> None:
@@ -344,18 +364,39 @@ class DoubanService:
         url = re.sub(r"/[mls]_ratio_poster/", "/s_ratio_poster/", url)
         return re.sub(r"\.(jpg|jpeg|png)(\?.*)?$", ".webp", url)
 
-    def sync_posters(self, report: SyncReport) -> None:
-        """只下载缺失海报（断点续传）。"""
-        tasks: Dict[str, str] = {}
-        for mov in self.store.all_movies():
-            if mov.subject_id and mov.cover_url and str(mov.cover_url).startswith("http"):
-                tasks[mov.subject_id] = mov.cover_url
-        todo = []
-        for sid, url in tasks.items():
-            fp = self.poster_dir / f"{sid}.webp"
-            if fp.exists() and fp.stat().st_size > 500:
-                continue
-            todo.append((sid, self._poster_url(url)))
+    def sync_posters(self, report: SyncReport, *, max_resolve: int = 30) -> None:
+        """补齐缺失海报（断点续传）。
+
+        subject_abstract 接口已不再返回 cover 字段，因此走权威 ID 匹配的本地片
+        可能没有 cover_url；此时用 rexxar 影片详情补取地址并回写数据库。
+        """
+        have = {
+            p.stem for p in self.poster_dir.glob("*.webp")
+            if p.is_file() and p.stat().st_size > 500
+        }
+        missing = [m for m in self.store.all_movies() if m.subject_id and m.subject_id not in have]
+        if not missing:
+            return
+
+        # 1) 先补取缺失的 cover_url（限量，避免大批量触发豆瓣限流）
+        need_url = [m for m in missing if not (m.cover_url and str(m.cover_url).startswith("http"))]
+        for mov in need_url[:max(0, max_resolve)]:
+            detail = self.http.movie_detail(mov.subject_id)
+            url = _cover_url_of(detail) if detail else ""
+            if url:
+                self.store.set_cover_url(mov.subject_id, url)
+                mov.cover_url = url
+                report.posters_resolved += 1
+            else:
+                msg = f"海报地址获取失败: {mov.title or mov.subject_id} ({mov.subject_id})"
+                report.poster_errors.append(msg)
+                report.errors.append(msg)
+
+        # 2) 并发下载缺失海报
+        todo = [
+            (m.subject_id, self._poster_url(str(m.cover_url)))
+            for m in missing if m.cover_url and str(m.cover_url).startswith("http")
+        ]
         if not todo:
             return
 

@@ -172,6 +172,14 @@ class DoubanHTTP:
         self._note_empty(not sub)
         return sub
 
+    def movie_detail(self, subject_id: str) -> Optional[Dict[str, Any]]:
+        """rexxar v2 影片详情（含 pic / cover_url，用于补齐 subject_abstract 缺失的海报地址）。"""
+        url = f"https://m.douban.com/rexxar/api/v2/movie/{subject_id}?for_mobile=1"
+        data = self.get_json(url, "mobile")
+        if not isinstance(data, dict) or not data.get("id"):
+            return None
+        return data
+
     def interests(self, user_id: str, status: str, start: int, count: int) -> Optional[Dict[str, Any]]:
         """用户观影记录分页。返回原始 dict 含 total/interests。"""
         url = (

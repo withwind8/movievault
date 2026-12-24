@@ -19,7 +19,7 @@ MOVIES = [
     {
         "subject_id": "42", "title": "测试影片", "original_title": "", "year": 2020,
         "rating": 8.1, "rating_count": 100, "genres": ["剧情"], "countries": ["中国"],
-        "languages": ["中文"], "directors": ["导演"], "actors": [], "duration": "100分钟",
+        "languages": ["中文"], "directors": ["导演"], "actors": ["主演甲", "主演乙"], "duration": "100分钟",
         "summary": "", "cover": "/posters/42.webp", "url": "https://movie.douban.com/subject/42/",
         "query_cn": "测试影片", "query_en": "", "local": True, "watched": True,
         "my_rating": 4, "my_date": "2024-01-02", "comment": "", "files": ["movie.mp4"],
@@ -110,7 +110,7 @@ const __TAGS = { '#playerVideo': 'video', '#playerSub': 'select', '#playerDownlo
 function __byId(sel){
   if(__els[sel]) return __els[sel];
   const e = new El(__TAGS[sel] || 'div', sel.replace(/^#/, ''));
-  if(sel === '#logoutBtn') e.hidden = true;  // 模板中该按钮初始带 hidden 属性
+  if(sel === '#logoutBtn' || sel === '#syncWrap') e.hidden = true;  // 模板中初始带 hidden 属性
   return (__els[sel] = e);
 }
 const __sortBtns = ['rating','year','title','watched','mtime'].map(s => {
@@ -132,8 +132,13 @@ globalThis.document = __doc;
 globalThis.window = { scrollY: 0, innerWidth: 1200, innerHeight: 800, addEventListener(){} };
 globalThis.requestAnimationFrame = f => { f(); return 0; };
 globalThis.IntersectionObserver = class { constructor(cb){ this.cb = cb; } observe(){} disconnect(){} };
-globalThis.fetch = () => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({}) });
-globalThis.location = { href: '/', search: '', replace(u){ this.href = u; } };
+globalThis.__fetchCalls = [];
+globalThis.fetch = (url, opts) => {
+  __fetchCalls.push({url, opts});
+  return Promise.resolve({ ok: true, status: 200,
+    json: () => Promise.resolve({ local_added: ['a.mp4'], posters_downloaded: 1, errors: [] }) });
+};
+globalThis.location = { href: '/', search: '', replace(u){ this.href = u; }, reload(){} };
 """
 
 POSTLUDE = r"""
@@ -213,9 +218,9 @@ assert(optionMatch({rating:5.5}, 'rating', 'lt6') && !optionMatch({rating:6.0}, 
 assert(fdefs.watch.menu.innerHTML.includes('data-value=""'), 'single has all option');
 assert(state.watch === '' && !filterActive(fdefs.watch), 'single defaults to all');
 
-// 多选默认全选并显示所有影片，工具条含清空与全选
+// 多选默认清空（表现仍为全部），工具条含清空与全选
 const countryDef = fdefs.country;
-assert(state.country.length === countryDef.allValues.length, 'multi defaults to all selected');
+assert(state.country.length === 0, 'multi defaults to empty (all)');
 assert(countryDef.menu.innerHTML.includes('data-act="all"'), 'multi has select-all');
 assert(countryDef.menu.innerHTML.includes('data-act="clear"'), 'multi has clear');
 assert(__els['#resultInfo'].innerHTML.includes('2'), 'all shown by default');
@@ -232,10 +237,26 @@ assert(state.country.length === 0 && __els['#resultInfo'].innerHTML.includes('2'
 countryDef.menu._emit('click', { target: { getAttribute: k => (k === 'data-act' ? 'all' : null), closest: () => null } });
 assert(state.country.length === countryDef.allValues.length && __els['#resultInfo'].innerHTML.includes('2'), 'select-all shows all');
 
-// 播放器标题栏实用信息
+// 播放器标题栏实用信息（含主演），单行不换行
 openPlayer('42');
 const meta = __els['#playerMeta'].innerHTML;
-assert(meta.includes('8.1') && meta.includes('导演') && meta.includes('100分钟') && meta.includes('已看'), 'player meta info');
+assert(meta.includes('8.1') && meta.includes('导演') && meta.includes('主演') && meta.includes('100分钟') && meta.includes('已看'), 'player meta info');
+
+// 排序分组：最近看过已看优先、本地时间有本地文件优先，正倒序只影响组内
+const sample = [
+  {title:'A', watched:false, local:false, my_date:'', file_mtime:100, rating:8},
+  {title:'B', watched:true, local:true, my_date:'2024-01-01', file_mtime:200, rating:7},
+  {title:'C', watched:true, local:true, my_date:'2023-01-01', file_mtime:300, rating:6},
+];
+state.sort = 'watched'; state.sortDir = 'asc';
+assert(sortList(sample.slice()).map(x=>x.title).join(',') === 'C,B,A', 'watched asc puts watched first');
+state.sortDir = 'desc';
+assert(sortList(sample.slice()).map(x=>x.title).join(',') === 'B,C,A', 'watched desc puts watched first');
+state.sort = 'mtime'; state.sortDir = 'asc';
+assert(sortList(sample.slice()).map(x=>x.title).join(',') === 'B,C,A', 'mtime asc puts local first');
+state.sortDir = 'desc';
+assert(sortList(sample.slice()).map(x=>x.title).join(',') === 'C,B,A', 'mtime desc puts local first');
+state.sort = 'rating'; state.sortDir = 'desc';
 
 // 点击遮罩空白处不关闭播放器
 __byId('#playerBackdrop')._emit('click');
@@ -258,7 +279,21 @@ openPlayer('42');
 assert(panel.style.width === '1052px', 'size restored on reopen');
 closePlayer();
 
-console.log('FRONTEND_JS_OK');
+// 同步按钮：仅登录态显示，下拉支持分模式触发 /api/sync
+assert(__els['#syncWrap'].hidden === false, 'sync button visible when auth enabled');
+__els['#syncBtn']._emit('click');
+assert(__els['#syncWrap'].classList.contains('open'), 'sync menu opens');
+(async () => {
+  __els['#syncMenu']._emit('click', { target: {
+    closest: sel => (sel === 'button[data-mode]' ? { getAttribute: k => (k === 'data-mode' ? 'local' : null) } : null)
+  }});
+  await new Promise(r => setTimeout(r, 10));
+  assert(__fetchCalls.length === 1 && __fetchCalls[0].url === '/api/sync', 'sync api called');
+  assert(JSON.parse(__fetchCalls[0].opts.body).mode === 'local', 'sync mode sent');
+  assert(__els['#pageToast'].textContent.includes('本地新增1'), 'sync summary toast');
+  console.log('FRONTEND_JS_OK');
+  process.exit(0);
+})();
 """
 
 
@@ -301,6 +336,7 @@ def test_frontend_auth_disabled_hides_logout():
     js = html.split("<script>", 1)[1].split("</script>", 1)[0]
     tail = "function assert(c,m){ if(!c){ console.error('ASSERT FAILED:', m); process.exit(1); } }\n" \
            "assert(__els['#logoutBtn'].hidden === true, 'logout hidden when auth disabled');\n" \
+           "assert(__els['#syncWrap'].hidden === true, 'sync hidden when auth disabled');\n" \
            "console.log('FRONTEND_JS_OK');\n"
     fd, path = tempfile.mkstemp(suffix=".js")
     try:

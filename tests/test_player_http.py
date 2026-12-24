@@ -300,6 +300,14 @@ def test_sync_endpoint_with_password_enabled(player_server):
     assert login_status == 200 and cookie.startswith("mv_session=")
     status, _, _, data = c.req("POST", "/api/sync", {**hdr, "Cookie": cookie}, body)
     assert status == 200 and "local_added" in json.loads(data)
+    # 分模式同步与非法模式校验
+    for mode in ("local", "online", "posters"):
+        st, _, _, raw = c.req("POST", "/api/sync", {**hdr, "X-Api-Token": "secret"},
+                              json.dumps({"mode": mode}).encode())
+        assert st == 200 and "local_added" in json.loads(raw)
+    st, _, _, raw = c.req("POST", "/api/sync", {**hdr, "X-Api-Token": "secret"},
+                          json.dumps({"mode": "bogus"}).encode())
+    assert st == 400 and json.loads(raw)["error"] == "invalid mode"
 
 
 def test_notify_is_exempt_from_login_but_checks_token(player_server):

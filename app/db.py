@@ -173,6 +173,14 @@ class Store:
                 n += 1
         return n
 
+    def set_cover_url(self, subject_id: str, cover_url: str) -> None:
+        """只补齐海报地址，不覆盖已同步的其它元数据。"""
+        with self.transaction() as conn:
+            conn.execute(
+                "UPDATE movies SET cover_url=?, updated_at=? WHERE subject_id=?",
+                (cover_url, now_str(), subject_id),
+            )
+
     def get_movie(self, subject_id: str) -> Optional[Movie]:
         row = self._connect().execute("SELECT * FROM movies WHERE subject_id=?", (subject_id,)).fetchone()
         return Movie.from_row(row) if row else None

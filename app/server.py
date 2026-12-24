@@ -288,7 +288,11 @@ class WebServer:
                     self._json(h, 401, {"error": "unauthorized"})
                     return
                 force = bool(payload.get("force", False))
-                outcome = self.engine.run(force=force)
+                mode = str(payload.get("mode", "all") or "all")
+                if mode not in ("all", "local", "online", "posters"):
+                    self._json(h, 400, {"error": "invalid mode"})
+                    return
+                outcome = self.engine.run(force=force, mode=mode)
                 self._json(h, 200 if outcome.ok else 500, outcome.report.as_dict())
             else:
                 self._not_found(h)

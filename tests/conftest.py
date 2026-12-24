@@ -60,10 +60,11 @@ def store(cfg):
 class FakeHTTP:
     """可编排的假 HTTP 客户端：按预设返回值响应，不触网。"""
 
-    def __init__(self, *, interests=None, abstracts=None, searches=None, poster=None):
+    def __init__(self, *, interests=None, abstracts=None, searches=None, poster=None, details=None):
         self.interests_pages = interests or {}
         self.abstracts = abstracts or {}
         self.searches = searches or {}
+        self.details = details or {}
         self.poster_data = poster or b""
         self.calls = []
 
@@ -78,6 +79,10 @@ class FakeHTTP:
     def rexxar_search(self, query):
         self.calls.append(("search", query))
         return self.searches.get(query, [])
+
+    def movie_detail(self, sid):
+        self.calls.append(("detail", sid))
+        return self.details.get(sid)
 
     def poster_bytes(self, url):
         self.calls.append(("poster", url))
