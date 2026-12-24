@@ -9,6 +9,8 @@ from pathlib import Path
 
 import pytest
 
+from conftest import FAKE_POSTER
+
 from app.douban_service import DoubanService
 from app.http_client import DoubanHTTP
 from app.models import LocalFile, Movie
@@ -70,7 +72,8 @@ def player_server(cfg, store, tmp_path, monkeypatch):
         "1\n00:00:01,000 --> 00:00:03,500\nHello world\n", encoding="utf-8")
     posters = Path(cfg.section("storage")["poster_dir"])
     posters.mkdir(parents=True, exist_ok=True)
-    (posters / "42.webp").write_bytes(b"RIFFwebp")
+    (posters / "42.webp").write_bytes(FAKE_POSTER)
+    (posters / "43.webp").write_bytes(b"<!DOCTYPE html><html>" + b"x" * 1000)
     store.upsert_movie(Movie(subject_id="42", title="测试影片", year=2020, rating=8.1))
     store.upsert_local_file(LocalFile(path="movie.mp4", subject_id="42"))
     cfg.section("server")["output_dir"] = str(Path(cfg.section("storage")["data_dir"]))
@@ -150,7 +153,10 @@ def test_endpoints_require_login_then_succeed(player_server):
     assert status == 200 and "counts" in json.loads(body)
 
     status, headers, _, body = c.req("GET", "/posters/42.webp", auth)
-    assert status == 200 and body == b"RIFFwebp" and headers["content-type"] == "image/webp"
+    assert status == 200 and body == FAKE_POSTER and headers["content-type"] == "image/webp"
+    # 历史误存的 HTML 海报不得作为图片返回
+    status, _, _, _ = c.req("GET", "/posters/43.webp", auth)
+    assert status == 404
 
     # 已登录访问登录页 -> 跳首页
     status, headers, _, _ = c.req("GET", "/login", auth)

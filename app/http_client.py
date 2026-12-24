@@ -50,6 +50,24 @@ REXXAR_REFERER = "https://m.douban.com/movie/"
 WEB_REFERER = "https://movie.douban.com/"
 
 
+def is_image_bytes(data: Optional[bytes], min_bytes: int = 500) -> bool:
+    """校验响应是真实图片（WebP/JPEG/PNG），拒绝 HTML 错误页/反爬页。"""
+    return bool(image_mime(data, min_bytes=min_bytes))
+
+
+def image_mime(data: Optional[bytes], min_bytes: int = 500) -> str:
+    """按文件魔数返回图片 MIME；非图片返回空串。"""
+    if not data or len(data) < min_bytes:
+        return ""
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    if data[:3] == b"\xff\xd8\xff":
+        return "image/jpeg"
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return "image/png"
+    return ""
+
+
 class RateLimited(Exception):
     """被限流（403/429 或业务软封禁）。"""
 
@@ -196,11 +214,16 @@ class DoubanHTTP:
         return data
 
     def poster_bytes(self, url: str) -> Optional[bytes]:
-        """下载海报；使用桌面 Referer（豆瓣图片防盗链）。"""
+        """下载海报；使用桌面 Referer（豆瓣图片防盗链），并校验图片魔数。
+
+        豆瓣有时会把图片请求重定向到 HTML 页面（照片页/登录/风控页），
+        若不校验内容类型，就会把几十 KB 的 HTML 误当成 .webp 落盘。
+        """
         try:
-            return self.request_bytes(url, "desktop")
+            data = self.request_bytes(url, "desktop")
         except FetchError:
             return None
+        return data if is_image_bytes(data) else None
 
     def _note_empty(self, empty: bool) -> None:
         if empty:

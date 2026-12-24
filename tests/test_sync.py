@@ -1,6 +1,8 @@
 """同步引擎摘要日志测试（网络全部 mock）。"""
 from __future__ import annotations
 
+from conftest import FAKE_POSTER
+
 from app.douban_service import DoubanService, SyncReport
 from app.models import LocalFile, Movie
 from app.sync import SyncEngine
@@ -71,7 +73,7 @@ def test_sync_posters_resolves_missing_cover_url(cfg, store, fake_http):
     """subject_abstract 无 cover 时，用 rexxar 详情补取地址并写入海报。"""
     url = "https://img3.doubanio.com/view/photo/m_ratio_poster/public/p1.jpg"
     http = fake_http(details={"1302047": {"id": "1302047", "cover_url": url}},
-                     poster=b"x" * 1000)
+                     poster=FAKE_POSTER)
     store.upsert_movie(Movie(subject_id="1302047", title="切肤之爱", cover_url=""))
     douban = DoubanService(cfg, store, http)
     report = SyncReport()
@@ -79,12 +81,121 @@ def test_sync_posters_resolves_missing_cover_url(cfg, store, fake_http):
 
     assert report.posters_resolved == 1
     assert report.posters_downloaded == 1
-    assert store.get_movie("1302047").cover_url == url
+    assert store.get_movie("1302047").cover_url == "https://img3.doubanio.com/view/photo/s_ratio_poster/public/p1.webp"
     poster = cfg.section("storage")["poster_dir"] + "/1302047.webp"
     with open(poster, "rb") as f:
-        assert f.read() == b"x" * 1000
+        assert f.read() == FAKE_POSTER
     assert any(call[0] == "poster" and "s_ratio_poster" in call[1] and call[1].endswith(".webp")
                for call in http.calls)
+
+
+def test_photo_page_cover_url_is_fixed_and_html_poster_redownloaded(cfg, store, fake_http):
+    """历史把豆瓣照片页当图片地址、落盘 HTML 的情况要能自动修复。"""
+    from pathlib import Path
+    page = "https://movie.douban.com/photos/photo/2196695849/"
+    expected = "https://img3.doubanio.com/view/photo/s_ratio_poster/public/p2196695849.webp"
+    poster = Path(cfg.section("storage")["poster_dir"]) / "1432146.webp"
+    poster.parent.mkdir(parents=True, exist_ok=True)
+    poster.write_bytes(b"<!DOCTYPE html>\n<html>poster page</html>" + b"x" * 2000)
+    store.upsert_movie(Movie(subject_id="1432146", title="钢铁侠", cover_url=page))
+    http = fake_http(poster=FAKE_POSTER)
+    douban = DoubanService(cfg, store, http)
+    report = SyncReport()
+    douban.sync_posters(report)
+
+    assert store.get_movie("1432146").cover_url == expected
+    assert report.posters_resolved == 1
+    assert report.posters_downloaded == 1
+    assert poster.read_bytes() == FAKE_POSTER
+    assert any(call[0] == "poster" and call[1] == expected for call in http.calls)
+
+
+def test_html_poster_page_yields_exact_media_image_url(cfg, store, fake_http):
+    """历史 HTML 照片页里有精确 CDN 主图地址时优先使用（含 imgN 节点）。"""
+    from pathlib import Path
+    page = "https://movie.douban.com/photos/photo/916263375/"
+    media = "https://img9.doubanio.com/view/photo/l/public/p916263375.jpg"
+    expected = "https://img9.doubanio.com/view/photo/l/public/p916263375.webp"
+    poster = Path(cfg.section("storage")["poster_dir"]) / "1866475.webp"
+    poster.parent.mkdir(parents=True, exist_ok=True)
+    poster.write_bytes(
+        f'<!DOCTYPE html><html><img class="media" src="{media}"></html>'.encode() + b"x" * 2000
+    )
+    store.upsert_movie(Movie(subject_id="1866475", title="无敌浩克", cover_url=page))
+    http = fake_http(poster=FAKE_POSTER)
+    douban = DoubanService(cfg, store, http)
+    report = SyncReport()
+    douban.sync_posters(report)
+
+    assert store.get_movie("1866475").cover_url == expected
+    assert report.posters_downloaded == 1
+    assert any(call[0] == "poster" and call[1] == expected for call in http.calls)
+
+
+def test_webp_download_falls_back_to_jpg(cfg, store, fake_http):
+    """豆瓣图片无 webp 变体时回退 jpg，并校验真实图片魔数。"""
+    from pathlib import Path
+    from app.http_client import is_image_bytes
+    url = "https://img9.doubanio.com/view/photo/l/public/p916263375.webp"
+    jpg = b"\xff\xd8\xff\xe0" + b"x" * 1000
+    store.upsert_movie(Movie(subject_id="1866475", title="无敌浩克", cover_url=url))
+    http = fake_http(poster=b"<!DOCTYPE html><html>not found</html>" + b"x" * 1000)
+    urls = []
+
+    def poster_bytes(u):
+        urls.append(u)
+        return jpg if u.endswith(".jpg") else http.poster_data
+
+    http.poster_bytes = poster_bytes
+    douban = DoubanService(cfg, store, http)
+    report = SyncReport()
+    douban.sync_posters(report)
+    assert report.posters_downloaded == 1
+    assert urls[-1] == url[:-5] + ".jpg"
+    data = (Path(cfg.section("storage")["poster_dir"]) / "1866475.webp").read_bytes()
+    assert is_image_bytes(data, min_bytes=1) and data == jpg
+
+
+def test_html_response_is_never_saved_as_poster(cfg, store, fake_http):
+    """豆瓣返回 HTML 错误页时不落盘，避免浏览器解码失败。"""
+    from pathlib import Path
+    url = "https://img3.doubanio.com/view/photo/s_ratio_poster/public/p1.webp"
+    store.upsert_movie(Movie(subject_id="1", title="测试", cover_url=url))
+    http = fake_http(poster=b"<!DOCTYPE html>\n<html lang=\"zh-CN\">" + b"x" * 2000)
+    douban = DoubanService(cfg, store, http)
+    report = SyncReport()
+    douban.sync_posters(report)
+    assert report.posters_downloaded == 0
+    assert not (Path(cfg.section("storage")["poster_dir"]) / "1.webp").exists()
+
+
+def test_match_local_fills_cover_url_from_detail(cfg, store, fake_http, tmp_path):
+    """本地新增影片匹配成功后，立刻用 rexxar 详情补真实海报地址。"""
+    from app.models import LocalFile
+    fname = "Iron.Man.2008.mp4"
+    (tmp_path / fname).write_bytes(b"video")
+    url = "https://img3.doubanio.com/view/photo/s_ratio_poster/public/p2196695849.webp"
+    http = fake_http(
+        abstracts={"1432146": {"title": "钢铁侠 Iron Man (2008)", "release_year": "2008"}},
+        searches={"Iron Man 2008": [{"id": "1432146", "title": "钢铁侠", "year": "2008"}]},
+        details={"1432146": {"id": "1432146", "cover": "https://movie.douban.com/photos/photo/2196695849/"}},
+    )
+    douban = DoubanService(cfg, store, http)
+    lf = LocalFile(path=fname)
+    report = SyncReport()
+    douban.match_local(lf, report)
+    assert lf.subject_id == "1432146"
+    assert store.get_movie("1432146").cover_url == url
+
+
+def test_douban_http_poster_bytes_rejects_html(cfg, monkeypatch):
+    """DoubanHTTP 层也要拦截伪装成图片的 HTML 响应。"""
+    from app.http_client import DoubanHTTP
+    http = DoubanHTTP(cfg, sleep=lambda _: None)
+    monkeypatch.setattr(http, "request_bytes", lambda *a, **k: b"<!DOCTYPE html><html>" + b"x" * 1000)
+    assert http.poster_bytes("https://img3.doubanio.com/x.webp") is None
+    monkeypatch.setattr(http, "request_bytes", lambda *a, **k: FAKE_POSTER)
+    assert http.poster_bytes("https://img3.doubanio.com/x.webp") == FAKE_POSTER
 
 
 def test_sync_modes_only_run_requested_stages(cfg, store, fake_http, tmp_path):

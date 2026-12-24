@@ -35,6 +35,7 @@ from urllib.parse import parse_qs, quote, urlparse
 
 from .auth import AuthManager
 from .config import Config
+from .http_client import image_mime
 from .logutil import log as log_line
 from .media import (
     RangeError,
@@ -215,11 +216,14 @@ class WebServer:
                     self._not_found(h)
                     return
                 fp = self.poster_dir / name
-                if fp.exists() and fp.stat().st_size > 0:
-                    self._send(h, 200, fp.read_bytes(), "image/webp",
-                               {"Cache-Control": "private, max-age=86400"})
-                else:
-                    self._not_found(h)
+                if fp.is_file() and fp.stat().st_size > 0:
+                    data = fp.read_bytes()
+                    ctype = image_mime(data, min_bytes=1)
+                    if ctype:
+                        self._send(h, 200, data, ctype,
+                                   {"Cache-Control": "private, max-age=86400"})
+                        return
+                self._not_found(h)
             elif path == "/api/status":
                 self._json(h, 200, self.engine.status())
             elif path == "/api/movies":

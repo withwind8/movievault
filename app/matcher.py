@@ -116,25 +116,54 @@ def override_sid(file_or_title: str, overrides: Dict[str, str]) -> Optional[str]
     return hit
 
 
+_PHOTO_PAGE_RE = re.compile(r"https?://movie\.douban\.com/photos/photo/(\d+)/?", re.I)
+_CDN_IMAGE_RE = re.compile(r"^https?://img\d*\.doubanio\.com/view/photo/", re.I)
+_IMAGE_EXT_RE = re.compile(r"\.(webp|jpe?g|png)(\?.*)?$", re.I)
+
+
+def normalize_poster_url(url: Any) -> str:
+    """把豆瓣海报地址规范化为可直接下载的图片 CDN 地址。
+
+    豆瓣 rexxar 详情里的 ``cover`` / ``cover_url`` 有时是照片页链接
+    （``https://movie.douban.com/photos/photo/<id>/``），直接下载会得到
+    约 46KB 的 HTML 页面而非图片。这里按 photo id 拼出对应海报图地址，
+    并拒绝其它非图片网页链接，避免把 HTML 误存为 .webp。
+    """
+    raw = str(url or "").strip()
+    if not raw.startswith("http"):
+        return ""
+    m = _PHOTO_PAGE_RE.search(raw)
+    if m:
+        return f"https://img3.doubanio.com/view/photo/s_ratio_poster/public/p{m.group(1)}.webp"
+    if _CDN_IMAGE_RE.match(raw) or _IMAGE_EXT_RE.search(raw):
+        return raw
+    return ""
+
+
+_MEDIA_IMG_RE = re.compile(
+    r'<img\s+class="media"\s+src="(https://img\d+\.doubanio\.com/view/photo/[^"]+)"', re.I
+)
+
+
+def photo_page_image_url(html_text: str) -> str:
+    """从豆瓣照片页 HTML 中提取主图 CDN 地址（含正确的 imgN 节点）。"""
+    m = _MEDIA_IMG_RE.search(html_text or "")
+    return normalize_poster_url(m.group(1)) if m else ""
+
+
 def _cover_url_of(sub: Dict[str, Any]) -> str:
-    """兼容 abstract / rexxar detail 多种海报字段。"""
-    for key in ("cover", "cover_url"):
+    """兼容 abstract / rexxar detail 多种海报字段，只返回真正的图片地址。"""
+    for key in ("pic", "cover", "cover_url"):
         val = sub.get(key)
-        if isinstance(val, str) and val.startswith("http"):
-            return val
-        if isinstance(val, dict):
-            for k in ("normal", "large", "url"):
-                u = val.get(k)
-                if isinstance(u, str) and u.startswith("http"):
-                    return u
-    pic = sub.get("pic")
-    if isinstance(pic, str) and pic.startswith("http"):
-        return pic
-    if isinstance(pic, dict):
-        for k in ("normal", "large", "url"):
-            u = pic.get(k)
-            if isinstance(u, str) and u.startswith("http"):
+        if isinstance(val, str):
+            u = normalize_poster_url(val)
+            if u:
                 return u
+        elif isinstance(val, dict):
+            for k in ("normal", "large", "url"):
+                u = normalize_poster_url(val.get(k))
+                if u:
+                    return u
     return ""
 
 

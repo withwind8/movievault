@@ -740,11 +740,20 @@ function sortList(list){
     return dir*cmp || (a.title||'').localeCompare(b.title||'','zh');
   });
 }
+function posterError(el){
+  const box=el.parentNode;
+  if(el.parentNode) el.remove();
+  if(box && !box.querySelector('.ph')){
+    const ph=document.createElement('div');
+    ph.className='ph'; ph.textContent='暂无海报';
+    box.insertBefore(ph,box.firstChild);
+  }
+}
 function cardHTML(m){
   const sc=m.rating!=null?m.rating.toFixed(1):'暂无';
   const cover=esc(m.cover);
   const title=esc(m.title||m.original_title||m.query_cn||'未命名');
-  const poster=m.cover?`<img src="${cover}" alt="${title}" loading="lazy" onload="this.classList.add('loaded')" onerror="this.style.display='none'">`:'';
+  const poster=m.cover?`<img src="${cover}" alt="${title}" loading="lazy" onload="this.classList.add('loaded')" onerror="posterError(this)">`:'';
   const ph=m.cover?'':'<div class="ph">暂无海报</div>';
   const badges=m.local?'<span class="badge local">本地</span>':'';
   const genres=(m.genres||[]).slice(0,3).map(g=>`<span class="tag">${esc(g)}</span>`).join('');

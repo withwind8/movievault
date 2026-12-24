@@ -57,6 +57,10 @@ def store(cfg):
     s.close()
 
 
+# 带 WebP 魔数的假海报数据，贴近真实下载内容
+FAKE_POSTER = b"RIFF\x10\x00\x00\x00WEBPVP8 \x04\x00\x00\x00" + b"x" * 1000
+
+
 class FakeHTTP:
     """可编排的假 HTTP 客户端：按预设返回值响应，不触网。"""
 
@@ -65,7 +69,7 @@ class FakeHTTP:
         self.abstracts = abstracts or {}
         self.searches = searches or {}
         self.details = details or {}
-        self.poster_data = poster or b""
+        self.poster_data = poster if poster is not None else FAKE_POSTER
         self.calls = []
 
     def interests(self, user_id, status, start, count):

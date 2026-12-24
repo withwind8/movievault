@@ -23,10 +23,10 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from .config import Config
 from .db import Store, now_str
-from .http_client import DoubanHTTP
+from .http_client import DoubanHTTP, is_image_bytes
 from .matcher import (
-    _cover_url_of, infer_languages, norm_regions, override_sid, parse_abstract,
-    pick_best,
+    _cover_url_of, infer_languages, norm_regions, normalize_poster_url,
+    override_sid, parse_abstract, photo_page_image_url, pick_best,
 )
 from .models import LocalFile, Movie, WatchedRecord
 from .scanner import ParsedName, parse_filename
@@ -251,6 +251,15 @@ class DoubanService:
         report.watched_removed_titles = sorted(_title_of(s) for s in gone_sids)
 
     # ---------------------------- 本地影片 --------------------------------
+    def _fill_cover_url(self, sid: str, data: Dict[str, Any]) -> None:
+        """subject_abstract 不再返回 cover，匹配成功后立即用 rexxar 详情补海报地址。"""
+        if normalize_poster_url(data.get("cover_url")):
+            return
+        detail = self.http.movie_detail(sid)
+        url = _cover_url_of(detail) if detail else ""
+        if url:
+            data["cover_url"] = url
+
     def match_local(self, lf: LocalFile, report: SyncReport) -> None:
         """为单个本地文件匹配 subject_id 并补全详情。"""
         fname = os.path.basename(lf.path)
@@ -263,6 +272,7 @@ class DoubanService:
             if sub:
                 data = parse_abstract(sid, sub, filename=fname, title_hint=parsed.display_cn, source="manual")
                 data["title"] = data["title"] or lf.display_cn
+                self._fill_cover_url(sid, data)
                 self.store.upsert_movie(Movie(**data))
                 report.local_matched.append(lf.path)
             else:
@@ -287,6 +297,7 @@ class DoubanService:
         if sub:
             data = parse_abstract(cand_id, sub, filename=fname, title_hint=parsed.display_cn)
             data["title"] = data["title"] or lf.display_cn
+            self._fill_cover_url(cand_id, data)
             self.store.upsert_movie(Movie(**data))
             lf.subject_id = cand_id
             report.local_matched.append(lf.path)
@@ -360,30 +371,63 @@ class DoubanService:
         report.ratings_changed = changed
 
     # ---------------------------- 海报 ------------------------------------
+    def _valid_poster_file(self, sid: str) -> bool:
+        """海报文件必须是真实图片；历史误存的 HTML 页面视为缺失，以便重下。"""
+        path = self.poster_dir / f"{sid}.webp"
+        if not path.is_file() or path.stat().st_size <= 500:
+            return False
+        try:
+            with path.open("rb") as f:
+                return is_image_bytes(f.read(32), min_bytes=1)
+        except OSError:
+            return False
+
     def _poster_url(self, url: str) -> str:
+        url = normalize_poster_url(url)
+        if not url:
+            return ""
         url = re.sub(r"/[mls]_ratio_poster/", "/s_ratio_poster/", url)
         return re.sub(r"\.(jpg|jpeg|png)(\?.*)?$", ".webp", url)
 
-    def sync_posters(self, report: SyncReport, *, max_resolve: int = 30) -> None:
-        """补齐缺失海报（断点续传）。
+    def sync_posters(self, report: SyncReport, *, max_resolve: int = 120) -> None:
+        """补齐缺失/损坏海报（断点续传）。
 
-        subject_abstract 接口已不再返回 cover 字段，因此走权威 ID 匹配的本地片
-        可能没有 cover_url；此时用 rexxar 影片详情补取地址并回写数据库。
+        subject_abstract 已不再返回 cover，本地新增片走详情补取图片地址；
+        历史版本曾把豆瓣照片页链接（movie.douban.com/photos/photo/...）当成
+        图片地址，导致下载到 HTML 而非 WebP，这里一并规范化并覆盖修复。
         """
-        have = {
-            p.stem for p in self.poster_dir.glob("*.webp")
-            if p.is_file() and p.stat().st_size > 500
-        }
-        missing = [m for m in self.store.all_movies() if m.subject_id and m.subject_id not in have]
+        missing = [m for m in self.store.all_movies()
+                   if m.subject_id and not self._valid_poster_file(m.subject_id)]
         if not missing:
             return
+        # 本地可播放影片优先，保证用户新加的片子最先拿到海报
+        local_sids = self.store.local_sids()
+        missing.sort(key=lambda m: (m.subject_id not in local_sids, m.subject_id))
 
-        # 1) 先补取缺失的 cover_url（限量，避免大批量触发豆瓣限流）
-        need_url = [m for m in missing if not (m.cover_url and str(m.cover_url).startswith("http"))]
+        # 1) 补取/修正 cover_url（限量，避免大批量触发豆瓣限流）
+        need_url = [
+            m for m in missing
+            if not normalize_poster_url(m.cover_url)
+            or normalize_poster_url(m.cover_url) != str(m.cover_url or "").strip()
+        ]
         for mov in need_url[:max(0, max_resolve)]:
-            detail = self.http.movie_detail(mov.subject_id)
-            url = _cover_url_of(detail) if detail else ""
+            url = ""
+            # 历史误存的 HTML 照片页里带有精确的 CDN 主图地址，优先复用（含 imgN 节点）
+            bad = self.poster_dir / f"{mov.subject_id}.webp"
+            if bad.is_file() and bad.stat().st_size < 200_000:
+                try:
+                    head = bad.open("rb").read(64)
+                except OSError:
+                    head = b""
+                if head.lstrip().lower().startswith((b"<!doctype", b"<html")):
+                    url = photo_page_image_url(bad.read_text(encoding="utf-8", errors="ignore"))
+            if not url:
+                url = normalize_poster_url(mov.cover_url)
+            if not url:
+                detail = self.http.movie_detail(mov.subject_id)
+                url = _cover_url_of(detail) if detail else ""
             if url:
+                url = self._poster_url(url)
                 self.store.set_cover_url(mov.subject_id, url)
                 mov.cover_url = url
                 report.posters_resolved += 1
@@ -392,10 +436,11 @@ class DoubanService:
                 report.poster_errors.append(msg)
                 report.errors.append(msg)
 
-        # 2) 并发下载缺失海报
+        # 2) 并发下载缺失/损坏海报
         todo = [
-            (m.subject_id, self._poster_url(str(m.cover_url)))
-            for m in missing if m.cover_url and str(m.cover_url).startswith("http")
+            (m.subject_id, u)
+            for m in missing
+            if (u := self._poster_url(str(m.cover_url)))
         ]
         if not todo:
             return
@@ -403,7 +448,10 @@ class DoubanService:
         def work(item: Tuple[str, str]) -> Tuple[str, bool]:
             sid, url = item
             data = self.http.poster_bytes(url)
-            if data and len(data) > 500:
+            if not is_image_bytes(data) and url.endswith(".webp"):
+                # 少数豆瓣图片没有 .webp 变体，回退请求原始 .jpg（内容仍可被浏览器解码）
+                data = self.http.poster_bytes(url[:-5] + ".jpg")
+            if is_image_bytes(data):
                 try:
                     (self.poster_dir / f"{sid}.webp").write_bytes(data)
                     return sid, True
