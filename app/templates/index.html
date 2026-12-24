@@ -22,7 +22,7 @@
     background-image:radial-gradient(1200px 600px at 15% -10%,rgba(232,179,57,.08),transparent 60%),
                      radial-gradient(1000px 500px at 100% 0%,rgba(74,159,224,.06),transparent 55%);
   }
-  .wrap{max-width:1360px;margin:0 auto;padding:0 24px}
+  .wrap{max-width:none;margin:0 auto;padding:0 clamp(16px,2.5vw,48px)}
 
   header{padding:44px 0 26px;position:relative}
   .brand-row{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
@@ -99,7 +99,8 @@
     box-shadow:var(--shadow);z-index:40;padding:6px;
   }
   .fselect.open .fselect-menu{display:block}
-  .fselect-tools{display:flex;justify-content:space-between;align-items:center;padding:2px 4px 6px;border-bottom:1px solid var(--line);margin-bottom:4px}
+  .fselect-tools{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:2px 4px 6px;border-bottom:1px solid var(--line);margin-bottom:4px}
+  .fselect-tools .acts{display:flex;gap:10px;flex:none}
   .fselect-tools button{
     background:none;border:none;color:var(--muted);font-size:11px;cursor:pointer;padding:2px 4px;
   }
@@ -135,7 +136,9 @@
   .sort-btn .arrow{font-size:11px;margin-left:2px;opacity:.85}
 
   .grid{
-    display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:18px;
+    display:grid;
+    grid-template-columns:repeat(auto-fill,minmax(clamp(170px,11vw,260px),1fr));
+    gap:clamp(12px,1.2vw,22px);
     padding:22px 0 20px;
   }
   .card{
@@ -186,6 +189,16 @@
     display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;
   }
   .genres{margin-top:auto;padding-top:8px;font-size:11px;color:#7c8698;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  /* 宽屏放大卡片内容，避免卡片变宽后留白过多 */
+  @media(min-width:1800px){
+    .info{padding:12px 13px 13px}
+    .title{font-size:15px;min-height:42px}
+    .orig{font-size:12px}
+    .meta,.genres{font-size:12.5px}
+    .mine-box{font-size:11px;padding:6px 9px}
+    .mine-comment{font-size:12px}
+    .play-btn{font-size:13px;padding:7px 16px}
+  }
 
   .empty{grid-column:1/-1;text-align:center;padding:80px 20px;color:var(--muted)}
   .empty .big{font-size:44px;margin-bottom:12px;opacity:.5}
@@ -215,17 +228,23 @@
   .play-btn:hover{transform:scale(1.06)}
   .play-btn:focus-visible{outline:2px solid #fff;outline-offset:2px}
 
-  /* 播放器模态 */
-  .player-modal{display:none;position:fixed;inset:0;z-index:100;align-items:center;justify-content:center;padding:20px}
+  /* 播放器模态：默认尽量占满屏幕，支持右下角拖拽调整尺寸 */
+  .player-modal{display:none;position:fixed;inset:0;z-index:100;align-items:center;justify-content:center;padding:clamp(6px,1vw,16px)}
   .player-modal.open{display:flex}
-  .player-backdrop{position:absolute;inset:0;background:rgba(6,8,11,.88);backdrop-filter:blur(8px)}
+  .player-backdrop{position:absolute;inset:0;background:rgba(6,8,11,.9);backdrop-filter:blur(8px)}
   .player-panel{
-    position:relative;z-index:1;width:min(1080px,100%);max-height:calc(100vh - 40px);
+    position:relative;z-index:1;width:min(96vw,100%);height:min(94vh,100%);
+    min-width:min(420px,100%);min-height:min(280px,100%);
     display:flex;flex-direction:column;background:#0b0d11;border:1px solid #2a2f3b;
     border-radius:14px;overflow:hidden;box-shadow:0 24px 80px rgba(0,0,0,.6);
   }
-  .player-head{display:flex;align-items:center;gap:10px;padding:10px 12px 10px 16px;border-bottom:1px solid #1e232d;background:#101319}
-  .player-title{flex:1;min-width:0;font-size:14px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .player-head{display:flex;align-items:center;gap:12px;padding:9px 12px 9px 16px;border-bottom:1px solid #1e232d;background:#101319;flex:none}
+  .player-info{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+  .player-title{font-size:14px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .player-meta{font-size:11.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:flex;align-items:center;gap:6px}
+  .player-meta .pm-score{font-weight:700}
+  .player-meta .pm-mine{color:var(--green)}
+  .player-meta .pm-sep{color:#4b5261}
   .player-actions{display:flex;align-items:center;gap:8px;flex:none}
   .player-sub{
     height:32px;max-width:160px;background:#1a1e27;color:var(--text);border:1px solid #2a2f3b;
@@ -237,13 +256,20 @@
     border:1px solid #2a2f3b;color:var(--muted);text-decoration:none;font-size:12px;white-space:nowrap;
   }
   .player-dl:hover{color:var(--accent);border-color:rgba(232,179,57,.5)}
-  .player-close{
+  .player-fit,.player-close{
     width:32px;height:32px;border:none;border-radius:8px;background:transparent;color:var(--muted);
-    font-size:16px;cursor:pointer;line-height:1;
+    font-size:15px;cursor:pointer;line-height:1;
   }
-  .player-close:hover{background:rgba(255,255,255,.08);color:var(--text)}
+  .player-fit:hover,.player-close:hover{background:rgba(255,255,255,.08);color:var(--text)}
   .player-body{position:relative;background:#000;flex:1;min-height:0;display:flex;align-items:center;justify-content:center}
-  #playerVideo{display:block;width:100%;max-height:calc(100vh - 110px);background:#000;outline:none}
+  #playerVideo{display:block;width:100%;height:100%;object-fit:contain;background:#000;outline:none}
+  .player-resize{
+    position:absolute;right:0;bottom:0;width:24px;height:24px;z-index:5;cursor:nwse-resize;touch-action:none;
+    background:linear-gradient(135deg,transparent 48%,rgba(232,179,57,.65) 48%,rgba(232,179,57,.65) 58%,transparent 58%,
+      transparent 68%,rgba(232,179,57,.65) 68%,rgba(232,179,57,.65) 78%,transparent 78%);
+  }
+  .player-resize:hover{background:linear-gradient(135deg,transparent 48%,var(--accent2) 48%,var(--accent2) 58%,transparent 58%,
+      transparent 68%,var(--accent2) 68%,var(--accent2) 78%,transparent 78%)}
   .player-error{
     position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
     gap:10px;background:rgba(8,10,14,.93);color:var(--text);text-align:center;padding:28px;
@@ -298,14 +324,15 @@
     .logout-btn{font-size:11px;padding:5px 9px}
     .play-btn{font-size:11px;padding:5px 11px}
     .player-modal{padding:0}
-    .player-panel{width:100%;height:100%;max-height:none;border-radius:0;border:none}
+    .player-panel{width:100%;height:100%;border-radius:0;border:none}
     .player-head{padding:8px 8px 8px 12px;gap:6px}
     .player-title{font-size:13px}
+    .player-meta{font-size:10.5px;gap:4px}
     .player-actions{gap:5px}
     .player-sub{max-width:104px;height:30px;font-size:11px;padding:0 6px}
     .player-dl{height:30px;font-size:11px;padding:0 8px}
-    .player-close{width:30px;height:30px}
-    #playerVideo{max-height:calc(100vh - 92px)}
+    .player-fit,.player-close{width:30px;height:30px}
+    .player-resize{display:none}
     .player-toast{bottom:56px;font-size:11px}
   }
 </style>
@@ -373,12 +400,16 @@
 
 <div class="player-modal" id="playerModal" aria-hidden="true">
   <div class="player-backdrop" id="playerBackdrop"></div>
-  <div class="player-panel" role="dialog" aria-modal="true" aria-label="影片播放器">
+  <div class="player-panel" id="playerPanel" role="dialog" aria-modal="true" aria-label="影片播放器">
     <div class="player-head">
-      <div class="player-title" id="playerTitle"></div>
+      <div class="player-info">
+        <div class="player-title" id="playerTitle"></div>
+        <div class="player-meta" id="playerMeta"></div>
+      </div>
       <div class="player-actions">
         <select class="player-sub" id="playerSub" title="选择字幕" aria-label="选择字幕" disabled></select>
         <a class="player-dl" id="playerDownload" href="#" download title="下载到本地播放">下载</a>
+        <button class="player-fit" id="playerFit" type="button" aria-label="切换播放器大小" title="切换占满 / 缩小">⛶</button>
         <button class="player-close" id="playerClose" type="button" aria-label="关闭播放器" title="关闭（Esc）">✕</button>
       </div>
     </div>
@@ -387,6 +418,7 @@
       <div class="player-error" id="playerError" hidden></div>
       <div class="player-toast" id="playerToast"></div>
     </div>
+    <div class="player-resize" id="playerResize" title="拖动调整播放器大小"></div>
   </div>
 </div>
 
@@ -407,7 +439,10 @@ const playerError = $('#playerError');
 const playerToast = $('#playerToast');
 const playerDownload = $('#playerDownload');
 const playerClose = $('#playerClose');
-const playerBackdrop = $('#playerBackdrop');
+const playerPanel = $('#playerPanel');
+const playerMeta = $('#playerMeta');
+const playerFit = $('#playerFit');
+const playerResize = $('#playerResize');
 const PROGRESS_KEY = 'movievault_progress_v1';
 const PREF_KEY = 'movievault_player_pref_v1';
 const esc = s => String(s==null?'':s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -415,12 +450,12 @@ const FILTER_KEYS = ['watch','local','rating','decade','country','lang','genre',
 const SORTS = ['rating','year','title','watched','mtime'];
 
 const FILTERS = [
-  { id:'fWatch', key:'watch', label:'全部观看状态',
+  { id:'fWatch', key:'watch', label:'全部观看状态', single:true,
     values:[['yes','✓ 已看'],['no','未看']] },
-  { id:'fLocal', key:'local', label:'全部片源',
+  { id:'fLocal', key:'local', label:'全部片源', single:true,
     values:[['yes','本地可看'],['no','仅豆瓣记录']] },
-  { id:'fRating', key:'rating', label:'全部评分',
-    values:[['9','9 分以上'],['8','8 分以上'],['7','7 分以上'],['6','6 分以上'],['0','暂无评分']] },
+  { id:'fRating', key:'rating', label:'全部评分', single:true,
+    values:[['9','9 分以上'],['8','8 分以上'],['7','7 分以上'],['6','6 分以上'],['lt6','6 分以下'],['0','暂无评分']] },
   { id:'fDecade', key:'decade', label:'全部年代', dynamic:'decade' },
   { id:'fCountry', key:'country', label:'全部国家/地区', dynamic:'countries' },
   { id:'fLang', key:'lang', label:'全部语言', dynamic:'languages' },
@@ -428,10 +463,11 @@ const FILTERS = [
   { id:'fFolder', key:'folder', label:'全部文件夹', dynamic:'folders' },
 ];
 
+const SAVED_STATE = loadState();
 let state = Object.assign(
   { q:'', watch:'', local:'', rating:'', decade:'', country:'', lang:'', genre:'', folder:'',
     sort:'rating', sortDir:'desc', shown:60 },
-  loadState()
+  SAVED_STATE
 );
 let totalMatched = 0;
 
@@ -474,7 +510,10 @@ function optionMatch(m, key, value){
   switch(key){
     case 'watch': return value==='yes' ? !!m.watched : !m.watched;
     case 'local': return value==='yes' ? !!m.local : !m.local;
-    case 'rating': return value==='0' ? m.rating==null : (m.rating!=null && m.rating>=parseFloat(value));
+    case 'rating':
+      if(value==='0') return m.rating==null;
+      if(value==='lt6') return m.rating!=null && m.rating<6;
+      return m.rating!=null && m.rating>=parseFloat(value);
     case 'decade': return !!m.year && Math.floor(m.year/10)*10 === Number(value);
     case 'country': return (m.countries||[]).includes(value);
     case 'lang': return (m.languages||[]).includes(value);
@@ -493,7 +532,9 @@ function match(m, skipKey){
     if(def.key === skipKey) continue;
     const v = state[def.key];
     if(Array.isArray(v)){
-      if(v.length && !v.some(x=>optionMatch(m, def.key, x))) return false;
+      // 空数组（清空）或全选都等价于「不限」，只施加部分选中时的 OR 过滤
+      const full = def.opts ? def.opts.length : 0;
+      if(v.length && v.length < full && !v.some(x=>optionMatch(m, def.key, x))) return false;
     } else if(v && !optionMatch(m, def.key, v)) return false;
   }
   return true;
@@ -553,14 +594,16 @@ function collectOptions(def){
   if(def.dynamic === 'folders') return folderOptions();
   return uniqueVals(def.dynamic).map(v=>({value:v, text:v}));
 }
-// 选项 >= 2 且不是结构性包含（评分阈值 9+⊂8+⊂...、文件夹父子目录包含）时允许多选（OR 关系）
-// 注意：国家/类型等标签在小样本下可能出现偶然子集，但它们本身是并列分类，仍应支持多选
+// 观看状态 / 片源 / 评分固定单选（含「全部」不限态）；文件夹因父子包含也单选；
+// 其它并列分类（年代/国家/语言/类型）默认全选并支持多选（OR 关系）
 function initMultiMode(){
   for(const def of FILTERS){
     const opts = collectOptions(def);
-    const nested = def.key==='rating' || def.dynamic==='folders';
-    def.multi = opts.length >= 2 && !nested;
+    const nested = def.dynamic==='folders';
+    def.multi = !def.single && opts.length >= 2 && !nested;
     def.opts = opts;
+    def.allValues = opts.map(o=>String(o.value));
+    if(def.multi && !(def.key in SAVED_STATE)) state[def.key] = def.allValues.slice();
   }
 }
 function initFilterControls(){
@@ -591,6 +634,12 @@ function selectedList(def){
   const v = state[def.key];
   return Array.isArray(v) ? v.filter(Boolean) : (v ? [v] : []);
 }
+function filterActive(def){
+  const sel = selectedList(def);
+  if(!def.multi) return sel.length > 0;
+  // 清空（0 项）与全选（全部项）都表示不限，只有部分选中才算施加筛选
+  return sel.length > 0 && sel.length < def.opts.length;
+}
 function updateFilters(){
   for(const def of FILTERS){
     const base = MOVIES.filter(m=>match(m, def.key));
@@ -598,7 +647,7 @@ function updateFilters(){
     if(def.dynamic !== 'folders') opts.sort((a,b)=>b.count-a.count || a.text.localeCompare(b.text,'zh'));
     const sel = selectedList(def);
     const tool = def.multi
-      ? `<div class="fselect-tools"><span class="hint">可多选</span><button type="button" data-act="clear">清空</button></div>` : '';
+      ? `<div class="fselect-tools"><span class="hint">可多选</span><span class="acts"><button type="button" data-act="clear">清空</button><button type="button" data-act="all">全选</button></span></div>` : '';
     const items = opts.map(o=>{
       const on = sel.includes(String(o.value));
       if(def.multi){
@@ -606,14 +655,16 @@ function updateFilters(){
       }
       return `<button type="button" class="fopt ${on?'selected':''}" data-value="${esc(o.value)}"><span class="label">${esc(o.text)}</span><em class="cnt">${o.count}</em></button>`;
     }).join('');
-    def.menu.innerHTML = tool + items;
+    const allItem = def.multi ? '' :
+      `<button type="button" class="fopt ${!sel.length?'selected':''}" data-value=""><span class="label">全部（不限）</span><em class="cnt">${base.length}</em></button>`;
+    def.menu.innerHTML = tool + allItem + items;
     // 按钮摘要
-    if(!sel.length) def.btn.textContent = `${def.label} (${base.length})`;
+    if(!filterActive(def)) def.btn.textContent = `${def.label} (${base.length})`;
     else if(!def.multi){
       const o = opts.find(x=>String(x.value)===String(sel[0]));
       def.btn.textContent = `${o ? o.text : sel[0]} (${o ? o.count : 0})`;
     } else def.btn.textContent = `${def.label} · 已选${sel.length}`;
-    def.el.classList.toggle('hl', !!sel.length);
+    def.el.classList.toggle('hl', filterActive(def));
   }
 }
 function initStats(){
@@ -693,9 +744,9 @@ function render(reset=true){
   const slice=list.slice(0,state.shown);
   grid.innerHTML=slice.length?slice.map(cardHTML).join(''):`<div class="empty"><div class="big">🎞️</div><div>没有符合条件的影片，试试调整筛选条件</div></div>`;
   $('#moreBtn').style.display=list.length>state.shown?'inline-block':'none';
-  const anyFilter=state.q||FILTER_KEYS.some(k=>selectedList(FILTERS.find(d=>d.key===k)).length);
+  const anyFilter=state.q||FILTERS.some(filterActive);
   $('#clearChip').classList.toggle('show',!!anyFilter);
-  const activeCount=FILTER_KEYS.reduce((n,k)=>n+selectedList(FILTERS.find(d=>d.key===k)).length,0);
+  const activeCount=FILTERS.reduce((n,d)=>n+(filterActive(d)?selectedList(d).length:0),0);
   const badge=$('#filterCount');
   badge.textContent=activeCount;
   badge.classList.toggle('show',activeCount>0);
@@ -745,6 +796,57 @@ function showToast(text){
   clearTimeout(toastTimer);
   toastTimer = setTimeout(()=>playerToast.classList.remove('show'), 3200);
 }
+function movieMetaHTML(m){
+  const parts = [];
+  if(m.rating!=null) parts.push(`<span class="pm-score" style="color:${scoreColor(m.rating)}">★ ${m.rating.toFixed(1)}</span>`);
+  if(m.year) parts.push(String(m.year));
+  if((m.countries||[])[0]) parts.push(esc(m.countries[0]));
+  if((m.directors||[])[0]) parts.push(esc(m.directors[0]) + ' 导演');
+  if(m.duration) parts.push(esc(m.duration));
+  if((m.genres||[]).length) parts.push(esc(m.genres.slice(0,3).join(' / ')));
+  if(m.watched){
+    const stars = m.my_rating ? ' ' + '★'.repeat(m.my_rating) : '';
+    parts.push(`<span class="pm-mine">✓ 已看${stars}${m.my_date ? ' ' + esc(m.my_date) : ''}</span>`);
+  }
+  return parts.join('<span class="pm-sep">·</span>');
+}
+function applyPlayerSize(w, h){
+  if(!playerPanel) return;
+  const maxW = Math.max(320, (window.innerWidth || 1200) - 12);
+  const maxH = Math.max(240, (window.innerHeight || 800) - 12);
+  const nw = Math.round(Math.min(maxW, Math.max(420, w)));
+  const nh = Math.round(Math.min(maxH, Math.max(280, h)));
+  playerPanel.style.width = nw + 'px';
+  playerPanel.style.height = nh + 'px';
+  savePlayerPref({ size: [nw, nh] });
+}
+function resetPlayerSize(){
+  if(!playerPanel) return;
+  playerPanel.style.width = '';
+  playerPanel.style.height = '';
+  if(playerPref().size) savePlayerPref({ size: null });
+}
+let resizeState = null;
+function bindResize(){
+  if(!playerResize || !playerPanel) return;
+  const onMove = e => {
+    if(!resizeState) return;
+    applyPlayerSize(resizeState.w + (e.clientX - resizeState.x), resizeState.h + (e.clientY - resizeState.y));
+  };
+  const end = () => {
+    resizeState = null;
+    document.removeEventListener('pointermove', onMove);
+    document.removeEventListener('pointerup', end);
+  };
+  playerResize.addEventListener('pointerdown', e => {
+    e.preventDefault();
+    const w = playerPanel.offsetWidth || Math.round((window.innerWidth || 1200) * 0.96);
+    const h = playerPanel.offsetHeight || Math.round((window.innerHeight || 800) * 0.94);
+    resizeState = { x: e.clientX, y: e.clientY, w, h };
+    document.addEventListener('pointermove', onMove);
+    document.addEventListener('pointerup', end);
+  });
+}
 function applySubtitle(indexStr){
   const tracks = playerVideo.textTracks || [];
   for(let i=0;i<tracks.length;i++){
@@ -767,7 +869,12 @@ function openPlayer(sid){
   if(!m || !m.playable) return;
   currentMovie = m;
   const subs = m.subtitles || [];
-  playerTitle.textContent = (m.title || '未命名') + (m.year ? ` (${m.year})` : '');
+  playerTitle.textContent = m.title || '未命名';
+  playerMeta.innerHTML = movieMetaHTML(m);
+  playerMeta.title = playerMeta.textContent || '';
+  const savedSize = playerPref().size;
+  if(Array.isArray(savedSize) && savedSize.length === 2) applyPlayerSize(savedSize[0], savedSize[1]);
+  else resetPlayerSize();
   playerError.hidden = true;
   playerError.innerHTML = '';
   playerVideo.pause();
@@ -831,7 +938,11 @@ function bindPlayer(){
     if(pb){ e.preventDefault(); e.stopPropagation(); openPlayer(pb.getAttribute('data-play')); }
   });
   playerClose.addEventListener('click', closePlayer);
-  playerBackdrop.addEventListener('click', closePlayer);
+  // 点击遮罩空白处不关闭播放器，避免误触；仅「✕」与 Esc 关闭
+  if(playerFit) playerFit.addEventListener('click', () => {
+    if(playerPanel.style.width) resetPlayerSize();
+    else applyPlayerSize((window.innerWidth || 1200) * 0.76, (window.innerHeight || 800) * 0.78);
+  });
   document.addEventListener('keydown', e => {
     if(e.key === 'Escape' && playerModal.classList.contains('open')) closePlayer();
   });
@@ -890,9 +1001,12 @@ function bind(){
     def.menu.addEventListener('click', e=>{
       const act = e.target.getAttribute('data-act');
       if(act === 'clear'){ state[def.key] = def.multi ? [] : ''; render(); return; }
+      if(act === 'all'){ state[def.key] = def.multi ? def.allValues.slice() : ''; render(); return; }
       const single = e.target.closest('.fopt[data-value]');
       if(single){
-        state[def.key] = single.dataset.value;
+        const val = single.dataset.value;
+        // 再次点击已选中的选项可取消，回到「全部（不限）」状态
+        state[def.key] = (!val || String(state[def.key]) === val) ? '' : val;
         closeAllMenus(); render();
         return;
       }
@@ -915,7 +1029,7 @@ function bind(){
     render(true);
   }));
   $('#clearChip').addEventListener('click',()=>{
-    state.q=''; FILTER_KEYS.forEach(k=>state[k]=FILTERS.find(d=>d.key===k).multi?[]:'');
+    state.q=''; FILTERS.forEach(d=>state[d.key]=d.multi?d.allValues.slice():'');
     $('#q').value=''; render();
   });
   $('#moreBtn').addEventListener('click', loadMore);
@@ -959,7 +1073,7 @@ function bind(){
     });
   },{passive:true});
 }
-initStats(); initMultiMode(); initFilterControls(); bind(); bindLogout(); bindPlayer(); render();
+initStats(); initMultiMode(); initFilterControls(); bind(); bindLogout(); bindPlayer(); bindResize(); render();
 </script>
 </body>
 </html>

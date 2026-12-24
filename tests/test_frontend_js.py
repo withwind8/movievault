@@ -31,7 +31,7 @@ MOVIES = [
     },
     {
         "subject_id": "43", "title": "仅记录影片", "original_title": "", "year": 2019,
-        "rating": None, "rating_count": None, "genres": [], "countries": [], "languages": [],
+        "rating": None, "rating_count": None, "genres": [], "countries": ["日本"], "languages": [],
         "directors": [], "actors": [], "duration": "", "summary": "", "cover": "",
         "url": "https://movie.douban.com/subject/43/", "query_cn": "", "query_en": "",
         "local": False, "watched": True, "my_rating": None, "my_date": "", "comment": "",
@@ -125,10 +125,11 @@ const __doc = {
   querySelectorAll(sel){ return sel === '.sort-btn' ? __sortBtns : []; },
   createElement(tag){ return new El(tag); },
   addEventListener(type, fn){ (this._listeners[type] || (this._listeners[type] = [])).push(fn); },
+  removeEventListener(type, fn){ this._listeners[type] = (this._listeners[type] || []).filter(f => f !== fn); },
   _emit(type, evt){ for(const fn of (this._listeners[type] || [])) fn(evt); },
 };
 globalThis.document = __doc;
-globalThis.window = { scrollY: 0, innerHeight: 800, addEventListener(){} };
+globalThis.window = { scrollY: 0, innerWidth: 1200, innerHeight: 800, addEventListener(){} };
 globalThis.requestAnimationFrame = f => { f(); return 0; };
 globalThis.IntersectionObserver = class { constructor(cb){ this.cb = cb; } observe(){} disconnect(){} };
 globalThis.fetch = () => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({}) });
@@ -203,6 +204,59 @@ assert(!__els['#playerModal'].classList.contains('open'), 'closed by Escape');
 // 排序按钮点击写入 UI 状态
 __sortBtns[0]._emit('click');
 assert(typeof __store['movievault_ui_state_v1'] === 'string', 'ui state saved');
+
+// 筛选：观看状态 / 片源 / 评分为单选（含「全部」不限态），评分含 6 分以下
+const fdefs = Object.fromEntries(FILTERS.map(d => [d.key, d]));
+assert(!fdefs.watch.multi && !fdefs.local.multi && !fdefs.rating.multi, 'watch/local/rating are single-select');
+assert(fdefs.rating.opts.some(o => o.value === 'lt6'), 'rating has <6 option');
+assert(optionMatch({rating:5.5}, 'rating', 'lt6') && !optionMatch({rating:6.0}, 'rating', 'lt6'), 'lt6 matches only <6');
+assert(fdefs.watch.menu.innerHTML.includes('data-value=""'), 'single has all option');
+assert(state.watch === '' && !filterActive(fdefs.watch), 'single defaults to all');
+
+// 多选默认全选并显示所有影片，工具条含清空与全选
+const countryDef = fdefs.country;
+assert(state.country.length === countryDef.allValues.length, 'multi defaults to all selected');
+assert(countryDef.menu.innerHTML.includes('data-act="all"'), 'multi has select-all');
+assert(countryDef.menu.innerHTML.includes('data-act="clear"'), 'multi has clear');
+assert(__els['#resultInfo'].innerHTML.includes('2'), 'all shown by default');
+
+state.watch = 'yes'; render();
+assert(state.watch === 'yes' && __els['#resultInfo'].innerHTML.includes('2'), 'single watch selected');
+state.watch = ''; render();
+state.rating = 'lt6'; render();
+assert(__els['#resultInfo'].innerHTML.includes('0'), 'lt6 filters out both movies');
+state.rating = ''; render();
+
+countryDef.menu._emit('click', { target: { getAttribute: k => (k === 'data-act' ? 'clear' : null), closest: () => null } });
+assert(state.country.length === 0 && __els['#resultInfo'].innerHTML.includes('2'), 'clear shows all');
+countryDef.menu._emit('click', { target: { getAttribute: k => (k === 'data-act' ? 'all' : null), closest: () => null } });
+assert(state.country.length === countryDef.allValues.length && __els['#resultInfo'].innerHTML.includes('2'), 'select-all shows all');
+
+// 播放器标题栏实用信息
+openPlayer('42');
+const meta = __els['#playerMeta'].innerHTML;
+assert(meta.includes('8.1') && meta.includes('导演') && meta.includes('100分钟') && meta.includes('已看'), 'player meta info');
+
+// 点击遮罩空白处不关闭播放器
+__byId('#playerBackdrop')._emit('click');
+assert(__els['#playerModal'].classList.contains('open'), 'backdrop click does not close');
+
+// 尺寸切换（占满 / 缩小）与拖拽调整、记忆
+const panel = __els['#playerPanel'];
+assert(panel.style.width === '', 'default fills screen');
+__els['#playerFit']._emit('click');
+assert(!!panel.style.width, 'fit toggles to smaller size');
+__els['#playerFit']._emit('click');
+assert(panel.style.width === '', 'fit restores full size');
+__els['#playerResize']._emit('pointerdown', { clientX: 1000, clientY: 800, preventDefault(){} });
+document._emit('pointermove', { clientX: 900, clientY: 700 });
+document._emit('pointerup', {});
+assert(panel.style.width === '1052px' && panel.style.height === '652px', 'resize updates size');
+assert(Array.isArray(JSON.parse(__store['movievault_player_pref_v1']).size), 'size persisted');
+closePlayer();
+openPlayer('42');
+assert(panel.style.width === '1052px', 'size restored on reopen');
+closePlayer();
 
 console.log('FRONTEND_JS_OK');
 """
