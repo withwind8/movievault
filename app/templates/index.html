@@ -279,6 +279,11 @@
     border:1px solid #2a2f3b;color:var(--muted);text-decoration:none;font-size:12px;white-space:nowrap;
   }
   .player-dl:hover{color:var(--accent);border-color:rgba(232,179,57,.5)}
+  .player-engine{
+    height:32px;display:inline-flex;align-items:center;justify-content:center;padding:0 10px;border-radius:8px;
+    border:1px solid #2a2f3b;background:#1a1e27;color:var(--muted);font-size:12px;white-space:nowrap;cursor:pointer;
+  }
+  .player-engine:hover,.player-engine.builtin{color:var(--accent);border-color:rgba(232,179,57,.5)}
   .player-fit,.player-close{
     width:32px;height:32px;border:none;border-radius:8px;background:transparent;color:var(--muted);
     font-size:15px;cursor:pointer;line-height:1;
@@ -286,6 +291,10 @@
   .player-fit:hover,.player-close:hover{background:rgba(255,255,255,.08);color:var(--text)}
   .player-body{position:relative;background:#000;flex:1;min-height:0;display:flex;align-items:center;justify-content:center}
   #playerVideo{display:block;width:100%;height:100%;object-fit:contain;background:#000;outline:none}
+  #playerVideo[hidden]{display:none}
+  .player-builtin{position:absolute;inset:0;background:#000}
+  .player-builtin[hidden]{display:none}
+  .player-builtin movi-player{display:block;width:100%;height:100%}
   .player-resize{
     position:absolute;right:0;bottom:0;width:24px;height:24px;z-index:5;cursor:nwse-resize;touch-action:none;
     background:linear-gradient(135deg,transparent 48%,rgba(232,179,57,.65) 48%,rgba(232,179,57,.65) 58%,transparent 58%,
@@ -445,6 +454,7 @@
         <div class="player-meta" id="playerMeta"></div>
       </div>
       <div class="player-actions">
+        <button class="player-engine" id="playerEngine" type="button" title="切换播放器内核" aria-label="切换播放器内核">原生</button>
         <select class="player-sub" id="playerSub" title="选择字幕" aria-label="选择字幕" disabled></select>
         <a class="player-dl" id="playerDownload" href="#" download title="下载到本地播放">下载</a>
         <button class="player-fit" id="playerFit" type="button" aria-label="切换播放器大小" title="切换占满 / 缩小">⛶</button>
@@ -453,6 +463,7 @@
     </div>
     <div class="player-body">
       <video id="playerVideo" controls playsinline preload="metadata"></video>
+      <div class="player-builtin" id="playerBuiltin" hidden></div>
       <div class="player-error" id="playerError" hidden></div>
       <div class="player-toast" id="playerToast"></div>
     </div>
@@ -481,6 +492,13 @@ const playerPanel = $('#playerPanel');
 const playerMeta = $('#playerMeta');
 const playerFit = $('#playerFit');
 const playerResize = $('#playerResize');
+const playerEngineBtn = $('#playerEngine');
+const playerBuiltin = $('#playerBuiltin');
+const BUILTIN_JS = '/static/movi-player/0.4.1/element.slim.global.js';
+const BUILTIN_WASM = '/static/movi-player/0.4.1/movi.wasm';
+let builtinLoader = null;
+let builtinEl = null;
+let pendingSeek = null;
 const PROGRESS_KEY = 'movievault_progress_v1';
 const PREF_KEY = 'movievault_player_pref_v1';
 const esc = s => String(s==null?'':s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -923,20 +941,48 @@ function pickSubtitleIndex(m, prefSub){
   const zh = subs.find(s => s.lang === 'zh') || subs[0];
   return String(zh.index);
 }
-function openPlayer(sid){
-  const m = MOVIES.find(x => String(x.subject_id) === String(sid));
-  if(!m || !m.playable) return;
-  currentMovie = m;
+function playerEngine(){
+  return playerPref().engine === 'builtin' ? 'builtin' : 'native';
+}
+function updateEngineButton(){
+  if(!playerEngineBtn) return;
+  const builtin = playerEngine() === 'builtin';
+  playerEngineBtn.textContent = builtin ? '内置解码' : '原生';
+  playerEngineBtn.title = builtin
+    ? '当前：内置解码（支持多音轨 / 内嵌字幕），点击切回原生播放器'
+    : '当前：原生播放器，点击切换内置解码（支持多音轨 / 内嵌字幕）';
+  playerEngineBtn.classList.toggle('builtin', builtin);
+}
+function loadBuiltinEngine(){
+  if(window.customElements && window.customElements.get('movi-player')) return Promise.resolve(true);
+  if(builtinLoader) return builtinLoader;
+  builtinLoader = new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = BUILTIN_JS;
+    s.async = true;
+    s.onload = () => resolve(!!(window.customElements && window.customElements.get('movi-player')));
+    s.onerror = () => reject(new Error('builtin player script failed'));
+    document.head.appendChild(s);
+  }).catch(err => { builtinLoader = null; throw err; });
+  return builtinLoader;
+}
+function unmountBuiltin(){
+  if(builtinEl){
+    try{ builtinEl.pause(); }catch(e){}
+    try{ if(builtinEl.destroy) builtinEl.destroy(); }catch(e){}
+    if(builtinEl.parentNode) builtinEl.parentNode.removeChild(builtinEl);
+    builtinEl = null;
+  }
+  if(playerBuiltin){
+    playerBuiltin.hidden = true;
+    while(playerBuiltin.firstChild) playerBuiltin.removeChild(playerBuiltin.firstChild);
+  }
+}
+function mountNativePlayer(m, startAt, autoplay){
+  unmountBuiltin();
+  if(playerVideo) playerVideo.hidden = false;
+  if(playerBuiltin) playerBuiltin.hidden = true;
   const subs = m.subtitles || [];
-  playerTitle.textContent = m.title || '未命名';
-  playerTitle.title = playerTitle.textContent;
-  playerMeta.innerHTML = movieMetaHTML(m);
-  playerMeta.title = playerMeta.textContent || '';
-  const savedSize = playerPref().size;
-  if(Array.isArray(savedSize) && savedSize.length === 2) applyPlayerSize(savedSize[0], savedSize[1]);
-  else resetPlayerSize();
-  playerError.hidden = true;
-  playerError.innerHTML = '';
   playerVideo.pause();
   while(playerVideo.firstChild) playerVideo.removeChild(playerVideo.firstChild);
   subs.forEach(s => {
@@ -959,17 +1005,111 @@ function openPlayer(sid){
   if(typeof pref.volume === 'number'){ try{ playerVideo.volume = Math.min(1, Math.max(0, pref.volume)); }catch(e){} }
   if(typeof pref.muted === 'boolean'){ playerVideo.muted = pref.muted; }
   applySubtitle(want);
+  pendingSeek = (typeof startAt === 'number' && startAt > 0) ? startAt : null;
+  if(autoplay !== false){
+    const p = playerVideo.play();
+    if(p && p.catch) p.catch(()=>{}); // 自动播放被浏览器拦截时用户可手动点播放
+  }
+}
+async function mountBuiltinPlayer(m, startAt){
+  unmountBuiltin();
+  try{ playerVideo.pause(); }catch(e){}
+  if(playerVideo) playerVideo.hidden = true;
+  if(!playerBuiltin){
+    savePlayerPref({ engine:'native' });
+    updateEngineButton();
+    mountNativePlayer(m);
+    return;
+  }
+  playerBuiltin.hidden = false;
+  playerSub.disabled = true;
+  playerError.hidden = true;
+  showToast('正在加载内置解码器…');
+  try{
+    const ok = await loadBuiltinEngine();
+    if(!ok || currentMovie !== m || playerEngine() !== 'builtin') return;
+    const el = document.createElement('movi-player');
+    el.setAttribute('src', `/media/${encodeURIComponent(m.subject_id)}`);
+    el.setAttribute('wasmurl', BUILTIN_WASM);
+    el.setAttribute('controls', '');
+    el.setAttribute('preload', 'metadata');
+    builtinEl = el;
+    playerBuiltin.appendChild(el);
+    // 移除组件自动注入的 Google Fonts 样式，避免外链请求
+    setTimeout(() => { try{ const st = el.querySelector('style[data-movi-font]'); if(st) st.remove(); }catch(e){} }, 200);
+    if(startAt > 10){
+      const restore = () => {
+        try{ el.currentTime = startAt; showToast(`已从上次进度 ${fmtTime(startAt)} 继续播放`); }catch(e){}
+        el.removeEventListener('loadedmetadata', restore);
+      };
+      el.addEventListener('loadedmetadata', restore);
+    }
+    el.addEventListener('timeupdate', () => {
+      if(!currentMovie || currentMovie.subject_id !== m.subject_id) return;
+      const now = Date.now();
+      if(now - lastSaveAt < 5000) return;
+      lastSaveAt = now;
+      setProgress(currentMovie.subject_id, el.currentTime);
+    });
+    el.addEventListener('ended', () => { if(currentMovie) clearProgress(currentMovie.subject_id); });
+    el.addEventListener('error', () => { if(currentMovie) showPlayerError(); });
+    const p = el.play();
+    if(p && p.catch) p.catch(()=>{});
+  }catch(err){
+    if(currentMovie !== m || playerEngine() !== 'builtin') return;
+    showToast('内置解码器加载失败，已切回原生播放器');
+    savePlayerPref({ engine: 'native' });
+    updateEngineButton();
+    mountNativePlayer(m);
+  }
+}
+function openPlayer(sid){
+  const m = MOVIES.find(x => String(x.subject_id) === String(sid));
+  if(!m || !m.playable) return;
+  currentMovie = m;
+  playerTitle.textContent = m.title || '未命名';
+  playerTitle.title = playerTitle.textContent;
+  playerMeta.innerHTML = movieMetaHTML(m);
+  playerMeta.title = playerMeta.textContent || '';
+  const savedSize = playerPref().size;
+  if(Array.isArray(savedSize) && savedSize.length === 2) applyPlayerSize(savedSize[0], savedSize[1]);
+  else resetPlayerSize();
+  playerError.hidden = true;
+  playerError.innerHTML = '';
+  updateEngineButton();
+  if(playerEngine() === 'builtin') mountBuiltinPlayer(m, getProgress(m.subject_id));
+  else mountNativePlayer(m);
   playerModal.classList.add('open');
   playerModal.setAttribute('aria-hidden','false');
   document.body.classList.add('modal-open');
   lastSaveAt = 0;
-  const p = playerVideo.play();
-  if(p && p.catch) p.catch(()=>{}); // 自动播放被浏览器拦截时用户可手动点播放
+}
+function switchPlayerEngine(){
+  if(!currentMovie){
+    savePlayerPref({ engine: playerEngine() === 'builtin' ? 'native' : 'builtin' });
+    updateEngineButton();
+    return;
+  }
+  const wasBuiltin = playerEngine() === 'builtin';
+  const t = wasBuiltin ? (builtinEl ? builtinEl.currentTime : 0) : playerVideo.currentTime;
+  const playing = wasBuiltin ? (builtinEl ? !builtinEl.paused : false) : !playerVideo.paused;
+  savePlayerPref({ engine: wasBuiltin ? 'native' : 'builtin' });
+  updateEngineButton();
+  if(t > 10) setProgress(currentMovie.subject_id, t);
+  if(wasBuiltin){
+    unmountBuiltin();
+    mountNativePlayer(currentMovie, t, playing);
+  }else{
+    mountBuiltinPlayer(currentMovie, t);
+    showToast('已切换内置解码器，支持多音轨与内嵌字幕');
+  }
 }
 function closePlayer(){
   if(!playerModal.classList.contains('open')) return;
-  if(currentMovie && playerVideo.currentTime > 10) setProgress(currentMovie.subject_id, playerVideo.currentTime);
+  const t = playerEngine() === 'builtin' && builtinEl ? builtinEl.currentTime : playerVideo.currentTime;
+  if(currentMovie && t > 10) setProgress(currentMovie.subject_id, t);
   try{ playerVideo.pause(); }catch(e){}
+  unmountBuiltin();
   playerModal.classList.remove('open');
   playerModal.setAttribute('aria-hidden','true');
   document.body.classList.remove('modal-open');
@@ -998,6 +1138,8 @@ function bindPlayer(){
     if(pb){ e.preventDefault(); e.stopPropagation(); openPlayer(pb.getAttribute('data-play')); }
   });
   playerClose.addEventListener('click', closePlayer);
+  if(playerEngineBtn) playerEngineBtn.addEventListener('click', switchPlayerEngine);
+  updateEngineButton();
   // 点击遮罩空白处不关闭播放器，避免误触；仅「✕」与 Esc 关闭
   if(playerFit) playerFit.addEventListener('click', () => {
     if(playerPanel.style.width) resetPlayerSize();
@@ -1016,7 +1158,8 @@ function bindPlayer(){
   });
   playerVideo.addEventListener('loadedmetadata', () => {
     if(!currentMovie) return;
-    const saved = getProgress(currentMovie.subject_id);
+    const saved = pendingSeek != null ? pendingSeek : getProgress(currentMovie.subject_id);
+    pendingSeek = null;
     const dur = playerVideo.duration;
     if(saved > 10 && (!isFinite(dur) || saved < dur - 15)){
       try{

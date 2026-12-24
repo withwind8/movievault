@@ -291,6 +291,25 @@ assert(__els['#syncWrap'].classList.contains('open'), 'sync menu opens');
   assert(__fetchCalls.length === 1 && __fetchCalls[0].url === '/api/sync', 'sync api called');
   assert(JSON.parse(__fetchCalls[0].opts.body).mode === 'local', 'sync mode sent');
   assert(__els['#pageToast'].textContent.includes('本地新增1'), 'sync summary toast');
+
+  // 播放器内核可选：默认原生，可切换内置解码器再切回
+  assert(__els['#playerEngine'].textContent === '原生', 'default native engine');
+  window.customElements = { get: tag => (tag === 'movi-player' ? function(){} : null) };
+  closePlayer();
+  __els['#playerEngine']._emit('click');
+  assert(JSON.parse(__store['movievault_player_pref_v1']).engine === 'builtin', 'engine pref saved');
+  assert(__els['#playerEngine'].textContent === '内置解码', 'engine button shows builtin');
+  openPlayer('42');
+  await new Promise(r => setTimeout(r, 10));
+  assert(__els['#playerBuiltin'].children.length === 1, 'builtin player mounted');
+  const mv = __els['#playerBuiltin'].children[0];
+  assert(mv.getAttribute('src') === '/media/42', 'builtin src set');
+  assert(mv.getAttribute('wasmurl') === '/static/movi-player/0.4.1/movi.wasm', 'builtin wasm url set');
+  assert(__els['#playerVideo'].hidden === true && __els['#playerSub'].disabled === true, 'native hidden in builtin mode');
+  __els['#playerEngine']._emit('click');
+  assert(__els['#playerBuiltin'].children.length === 0, 'builtin unmounted when switched back');
+  assert(__els['#playerVideo'].hidden === false && __els['#playerVideo'].getAttribute('src') === '/media/42', 'native restored');
+  closePlayer();
   console.log('FRONTEND_JS_OK');
   process.exit(0);
 })();

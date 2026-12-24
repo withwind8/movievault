@@ -9,6 +9,7 @@
 - GET  /api/status               同步状态与统计（需登录）
 - GET  /api/movies               电影数据 JSON（需登录）
 - GET  /media/{sid}              影片文件流，支持 Range / HEAD / ?download=1（需登录）
+- GET  /static/movi-player/...   内置解码播放器静态资源（JS/WASM，需登录）
 - GET  /subtitles/{sid}/{n}.vtt  字幕（服务端转 WebVTT，需登录）
 - POST /api/sync                 手动触发同步（X-Api-Token 或已登录会话）
 - POST /api/notify               文件变化通知钩子（可选，靠 notify_token，免登录）
@@ -52,6 +53,13 @@ MAX_SUBTITLE_BYTES = 8 * 1024 * 1024
 STREAM_CHUNK = 64 * 1024
 _SID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _SUB_RE = re.compile(r"^/subtitles/([A-Za-z0-9_-]{1,64})/(\d{1,3})\.vtt$")
+_STATIC_PREFIX = "/static/movi-player/0.4.1/"
+_STATIC_DIR = Path(__file__).resolve().parent / "static" / "movi-player" / "0.4.1"
+_STATIC_TYPES = {
+    "element.slim.global.js": "application/javascript; charset=utf-8",
+    "movi.wasm": "application/wasm",
+    "LICENSE": "text/plain; charset=utf-8",
+}
 
 
 class ClientDisconnected(Exception):
@@ -76,9 +84,10 @@ class WebServer:
         "X-Frame-Options": "DENY",
         "Referrer-Policy": "same-origin",
         "Content-Security-Policy": (
-            "default-src 'self'; img-src 'self' data:; media-src 'self' blob:; "
-            "style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; "
-            "connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+            "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; "
+            "style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; "
+            "worker-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; "
+            "base-uri 'self'; form-action 'self'"
         ),
     }
 
@@ -240,6 +249,8 @@ class WebServer:
                            "application/json; charset=utf-8")
             elif path.startswith("/media/"):
                 self._serve_media(h, path, query)
+            elif path.startswith(_STATIC_PREFIX):
+                self._serve_static(h, path)
             elif _SUB_RE.match(path):
                 self._serve_subtitle(h, path)
             else:
@@ -354,6 +365,24 @@ class WebServer:
             if target is not None:
                 return target
         return None
+
+    def _serve_static(self, h: "BaseHTTPRequestHandler", path: str) -> None:
+        """下发内置解码播放器所需的同源静态资源（白名单，防路径穿越）。"""
+        name = path[len(_STATIC_PREFIX):]
+        ctype = _STATIC_TYPES.get(name)
+        if not ctype or "/" in name or "\\" in name:
+            self._not_found(h)
+            return
+        fp = _STATIC_DIR / name
+        if not fp.is_file():
+            self._not_found(h)
+            return
+        try:
+            data = fp.read_bytes()
+        except OSError:
+            self._not_found(h)
+            return
+        self._send(h, 200, data, ctype, {"Cache-Control": "private, max-age=604800"})
 
     def _serve_media(self, h: "BaseHTTPRequestHandler", path: str,
                      query: Dict[str, list]) -> None:

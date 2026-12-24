@@ -16,7 +16,7 @@
 - 📁 **本地影片扫描**：多目录、可配置扩展名与排除目录；自动解析文件名（中英片名 / 年份）。
 - 🎬 **豆瓣观影记录**：按账号 UID 拉取「已看」电影，含我的评分、观看日期、短评。
 - 🔖 **双标记**：每部片标记「已看 / 本地可看」，可组合筛选。
-- ▶️ **网页播放器**：卡片点击即播，HTML5 `<video>` 流式播放（支持拖动进度/HTTP Range）、播放进度记忆（下次续播）、音量/静音记忆、移动端全屏。
+- ▶️ **双内核网页播放器**：卡片点击即播，默认 HTML5 `<video>` 原生播放；可一键切换「内置解码」内核（基于 [movi-player](https://github.com/MrUjjwalG/movi-player)，Apache-2.0），在浏览器端解 MKV 容器、切换多音轨、渲染内嵌字幕，服务端零转码。支持拖动进度 / HTTP Range、播放进度记忆、音量/静音记忆、播放器尺寸拖拽与全屏。
 - 💬 **字幕支持**：自动发现影片同目录同名的 `.srt` / `.ass` / `.vtt`（含 `.zh`、`.en`、`.chs` 等语言后缀），服务端转为 WebVTT 并自动匹配浏览器编码；播放器内可切换字幕/关闭，偏好本地保存。
 - 🔐 **访问登录**：在配置中设置预设访问密码后，整站（页面、API、海报、视频流、字幕）需登录才能访问；会话 Cookie 为 HttpOnly + SameSite=Lax，密码错误过多会按 IP 临时锁定。
 - 🔍 **多维筛选**：评分、年代、国家、语言、类型、观看状态、片源、文件夹（含子目录）；选项带数量并按数量降序，并列分类支持多选；关键词搜索；筛选与排序状态本地保存。
@@ -101,6 +101,7 @@ docker run -d --name movievault --restart unless-stopped \
 | GET | `/posters/{sid}.webp` | 海报图片 |
 | GET | `/media/{sid}` | 影片视频流（支持 `Range` 拖动与 `HEAD`；`?download=1` 作为附件下载） |
 | GET | `/subtitles/{sid}/{n}.vtt` | 字幕（服务端从同目录 `.srt`/`.ass` 转 WebVTT） |
+| GET | `/static/movi-player/0.4.1/*` | 内置解码播放器静态资源（JS / WASM，同源白名单下发） |
 | GET | `/api/status` | 同步状态与统计 |
 | GET | `/api/movies` | 电影数据 JSON |
 | GET | `/api/health` | 健康检查（始终公开，用于容器健康检查） |
@@ -109,7 +110,12 @@ docker run -d --name movievault --restart unless-stopped \
 
 > 未设置 `auth.password` 时服务保持公开访问（除 `POST /api/sync` 与可选的 `/api/notify`）；设置后除 `/login`、`/api/login`、`/api/health` 与通知钩子外均需登录。**如要暴露到公网，请先阅读 [`docs/DEPLOY.md`](docs/DEPLOY.md) 的「安全提示」**——建议设置访问密码并置于 HTTPS 反向代理之后，不要直接暴露 8080 端口。
 
-**播放器说明**：网页播放器直接流式读取挂载的影片文件，浏览器能否解码取决于其内置解码器（MP4/H.264、WebM 等通常可直接播放；MKV/HEVC/部分音频编码可能无法播放）。无法播放时播放器会给出提示与「下载」按钮。字幕仅识别与影片**同目录、同主体名**的文件（如 `电影.mp4` 对应 `电影.srt`、`电影.zh.srt`、`电影.en.ass`），不会读取子目录。
+**播放器说明**：播放器标题栏的「原生 / 内置解码」按钮可切换内核（偏好保存在本地，切换时保留当前播放进度）：
+
+- **原生**：直接把影片流交给浏览器 `<video>`，最省电；能否解码取决于浏览器内置解码器（MP4/H.264、WebM 等通常可播；MKV/HEVC/AC3 等可能无声或无法播放）。外挂字幕仅识别与影片**同目录、同主体名**的文件（如 `电影.mp4` 对应 `电影.srt`、`电影.zh.srt`、`电影.en.ass`），不会读取子目录。
+- **内置解码**：按需加载自托管的 [movi-player](https://github.com/MrUjjwalG/movi-player)（WASM + WebCodecs，首次约 2~3MB 压缩传输，浏览器缓存后复用），通过 HTTP Range 读取影片并在浏览器端解复用/解码，支持 MKV / HEVC 10bit / 多音轨切换 / 内嵌 SRT·ASS·PGS 字幕，服务端仍**不安装 ffmpeg、不转码、不占额外 CPU 与磁盘**。需 Chrome / Edge 110+（或 Safari 18+ / Firefox 130+），并允许 `wasm-unsafe-eval` 与 blob Worker（服务已配置相应 CSP）。若加载失败会自动回退原生播放器。
+
+两种内核无法播放时均提供「下载」按钮作为兜底。
 
 ---
 

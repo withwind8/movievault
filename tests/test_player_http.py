@@ -111,7 +111,7 @@ def test_endpoints_require_login_then_succeed(player_server):
     status, headers, _, _ = c.req("GET", "/")
     assert status == 302 and headers["location"] == "/login?next=/"
     for path in ("/api/movies", "/api/status", "/posters/42.webp", "/media/42",
-                 "/subtitles/42/0.vtt"):
+                 "/subtitles/42/0.vtt", "/static/movi-player/0.4.1/movi.wasm"):
         status, _, _, body = c.req("GET", path)
         assert status == 401, path
         assert json.loads(body)["error"] == "login_required"
@@ -119,7 +119,9 @@ def test_endpoints_require_login_then_succeed(player_server):
     _, headers, _, _ = c.req("GET", "/api/health")
     assert headers["x-content-type-options"] == "nosniff"
     assert headers["x-frame-options"] == "DENY"
-    assert "default-src 'self'" in headers["content-security-policy"]
+    csp = headers["content-security-policy"]
+    assert "default-src 'self'" in csp
+    assert "'wasm-unsafe-eval'" in csp and "worker-src 'self' blob:" in csp
 
     # 错误密码
     status, _, cookie = c.login("wrong")
@@ -362,3 +364,23 @@ def test_login_page_works_with_lazy_renderer(player_server):
     assert status == 200
     assert b"__PAGE_TITLE__" not in body
     assert str(cfg.section("server")["page_title"]).encode("utf-8") in body
+
+
+def test_builtin_player_static_assets(player_server):
+    """内置解码播放器的 JS/WASM 同源下发、MIME 正确且拒绝路径穿越。"""
+    c, _, _, _ = player_server
+    _, _, cookie = c.login("pw")
+    auth = {"Cookie": cookie}
+
+    status, headers, _, body = c.req("GET", "/static/movi-player/0.4.1/element.slim.global.js", auth)
+    assert status == 200 and headers["content-type"] == "application/javascript; charset=utf-8"
+    assert b"customElements.define" in body
+
+    status, headers, _, body = c.req("GET", "/static/movi-player/0.4.1/movi.wasm", auth)
+    assert status == 200 and headers["content-type"] == "application/wasm"
+    assert body[:4] == b"\x00asm"
+
+    for bad in ("/static/movi-player/0.4.1/../server.py",
+                "/static/movi-player/0.4.1/unknown.js",
+                "/static/movi-player/0.4.1/sub/element.slim.global.js"):
+        assert c.req("GET", bad, auth)[0] == 404, bad
