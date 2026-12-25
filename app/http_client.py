@@ -230,6 +230,32 @@ class DoubanHTTP:
         self._note_empty(not data.get("interests"))
         return data
 
+    def tmdb_search_poster(self, title: str, year: Optional[int], api_key: str,
+                           size: str = "w500") -> str:
+        """可选兜底：用 TMDB 官方 API 按片名+年份查海报地址。
+
+        需配置 network.tmdb_api_key；年份相差超过 1 年的候选直接丢弃，
+        避免同名新版/翻拍版误配。
+        """
+        params = {"api_key": api_key, "query": title, "include_adult": "false"}
+        if year:
+            params["year"] = str(year)
+        url = "https://api.themoviedb.org/3/search/movie?" + urllib.parse.urlencode(params)
+        data = self.get_json(url, "desktop")
+        if not isinstance(data, dict):
+            return ""
+        for item in (data.get("results") or []):
+            if not isinstance(item, dict) or not item.get("poster_path"):
+                continue
+            try:
+                ry = int(str(item.get("release_date") or "")[:4] or 0)
+            except ValueError:
+                ry = 0
+            if year and ry and abs(ry - year) > 1:
+                continue
+            return f"https://image.tmdb.org/t/p/{size}/{str(item['poster_path']).lstrip('/')}"
+        return ""
+
     def poster_bytes(self, url: str) -> Optional[bytes]:
         """下载海报；使用桌面 Referer（豆瓣图片防盗链），并校验图片魔数。
 

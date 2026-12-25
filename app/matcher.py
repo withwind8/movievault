@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import re
+from difflib import SequenceMatcher
 from typing import Any, Dict, List, Optional, Tuple
 
 from .scanner import ParsedName
@@ -96,10 +97,53 @@ def score_candidate(cand: Dict[str, Any], parsed: ParsedName) -> float:
     return score
 
 
+_INVISIBLE_RE = re.compile(r"[\u200b-\u200f\ufeff]")
+_TRAILING_PAREN_RE = re.compile(r"\s*[（(][^）)]*[）)]\s*$")
+
+
+def _clean_title(text: Any) -> str:
+    """去掉不可见字符与尾部括号内容（原名/年份），用于片名严格校验。"""
+    t = _INVISIBLE_RE.sub("", str(text or "")).strip()
+    return _TRAILING_PAREN_RE.sub("", t).strip()
+
+
+def is_plausible_candidate(cand: Dict[str, Any], parsed: ParsedName) -> bool:
+    """候选是否可能真的是这部影片，防止「大同」错配「天下大同」等子串误命中。
+
+    规则：
+    - 有年份时要求年份差 <= 2 年（跨平台发行常见 1 年差）；
+    - 解析出中文片名时，候选中文名须与其完全一致、仅带副标题/续集后缀，
+      或高度相似（>=0.82）且年份差 <= 1 年；
+    - 仅解析出英文名时，不做强片名校验（豆瓣搜索已按英文名检索），只校验年份。
+    """
+    cy = _year_of(cand)
+    if parsed.year and cy and abs(cy - parsed.year) > 2:
+        return False
+    cn = (parsed.cn or "").strip()
+    if not cn:
+        return True
+    title = _clean_title(cand.get("title"))
+    if not title:
+        return False
+    if title == cn:
+        return True
+    if title.startswith(cn):
+        rest = title[len(cn):]
+        if rest and (rest[0] in "：: -—·/" or re.match(r"^[234部集]", rest)):
+            return True
+    # 简繁/轻微别名差异：仅在年份高度接近时放行
+    if cy and parsed.year and abs(cy - parsed.year) <= 1:
+        if SequenceMatcher(None, title, cn).ratio() >= 0.82:
+            return True
+    return False
+
+
 def pick_best(candidates: List[Dict[str, Any]], parsed: ParsedName) -> Optional[Dict[str, Any]]:
-    """从候选中选出最佳；无候选返回 None。"""
+    """从候选中选出最佳；无合格候选返回 None（宁可未匹配，也不写入错配数据）。"""
     best, best_score = None, float("-inf")
     for cand in candidates:
+        if not is_plausible_candidate(cand, parsed):
+            continue
         s = score_candidate(cand, parsed)
         if s > best_score:
             best, best_score = cand, s
@@ -114,6 +158,16 @@ def override_sid(file_or_title: str, overrides: Dict[str, str]) -> Optional[str]
             hit = str(overrides[key])
             break
     return hit
+
+
+def manual_entry_for_path(file_or_title: str, entries: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """文件名/片名命中手动权威条目（最长关键词优先），返回该条目配置。"""
+    for key in sorted(entries or {}, key=len, reverse=True):
+        if key and key in (file_or_title or ""):
+            val = entries[key]
+            if isinstance(val, dict) and val.get("subject_id"):
+                return val
+    return None
 
 
 _PHOTO_PAGE_RE = re.compile(r"https?://movie\.douban\.com/photos/photo/(\d+)/?", re.I)
@@ -138,6 +192,18 @@ def normalize_poster_url(url: Any) -> str:
     if _CDN_IMAGE_RE.match(raw) or _IMAGE_EXT_RE.search(raw):
         return raw
     return ""
+
+
+_DOUBAN_CDN_RE = re.compile(r"^https?://img\d*\.doubanio\.com/", re.I)
+
+
+def poster_download_url(url: Any) -> str:
+    """把海报地址转为实际请求 URL；只规范化豆瓣 CDN，外链保持原样。"""
+    raw = normalize_poster_url(url)
+    if not raw or not _DOUBAN_CDN_RE.match(raw):
+        return raw
+    url = re.sub(r"/[mls]_ratio_poster/", "/s_ratio_poster/", raw)
+    return re.sub(r"\.(jpg|jpeg|png)(\?.*)?$", ".webp", url)
 
 
 _MEDIA_IMG_RE = re.compile(

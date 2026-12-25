@@ -61,6 +61,7 @@ def test_cover_appears_immediately_after_poster_lands(cfg, store, template):
     """海报在 Renderer 初始化之后落盘时，无需重启即可在数据中看到带版本的 cover。"""
     import os
     store.upsert_movie(Movie(subject_id="99", title="新片"))
+    store.upsert_local_file(LocalFile(path="新片.mp4", subject_id="99"))
     r = Renderer(cfg, store, {})
     assert r.movies()[0].get("cover", "") == ""
     poster = Path(cfg.section("storage")["poster_dir"]) / "99.webp"

@@ -13,7 +13,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -25,8 +24,9 @@ from .config import Config
 from .db import Store, now_str
 from .http_client import DoubanHTTP, is_image_bytes
 from .matcher import (
-    _cover_url_of, infer_languages, norm_regions, normalize_poster_url,
-    override_sid, parse_abstract, photo_page_image_url, pick_best,
+    _cover_url_of, infer_languages, manual_entry_for_path, norm_regions,
+    normalize_poster_url, override_sid, parse_abstract, photo_page_image_url,
+    pick_best, poster_download_url,
 )
 from .logutil import log as log_line
 from .models import LocalFile, Movie, WatchedRecord
@@ -56,6 +56,7 @@ class SyncReport:
     posters_downloaded: int = 0
     posters_resolved: int = 0
     poster_errors: List[str] = field(default_factory=list)
+    orphans_removed: List[str] = field(default_factory=list)
     errors: List[str] = field(default_factory=list)
     stages: Dict[str, float] = field(default_factory=dict)
 
@@ -147,8 +148,17 @@ class DoubanService:
         self.page_size = int(db.get("page_size", 50))
         self.sync_my_rating = bool(db.get("sync_my_rating", True))
         self.overrides: Dict[str, str] = {str(k): str(v) for k, v in (db.get("id_overrides") or {}).items()}
+        self.manual_entries: Dict[str, Dict[str, Any]] = {
+            str(k): v for k, v in (db.get("manual_entries") or {}).items()
+            if isinstance(v, dict) and v.get("subject_id")
+        }
+        self.poster_overrides: Dict[str, str] = {
+            str(k): str(v) for k, v in (db.get("poster_overrides") or {}).items()
+        }
         net = cfg.section("network")
         self.poster_workers = int(net.get("poster_workers", 4))
+        self.tmdb_api_key = str(net.get("tmdb_api_key", "") or "").strip()
+        self.tmdb_poster_size = str(net.get("tmdb_poster_size", "w500") or "w500")
         st = cfg.section("storage")
         self.poster_dir = Path(str(st.get("poster_dir", "/data/posters"))).expanduser()
         self.poster_dir.mkdir(parents=True, exist_ok=True)
@@ -264,11 +274,64 @@ class DoubanService:
         if url:
             data["cover_url"] = url
 
+    def _manual_movie(self, sid: str, entry: Dict[str, Any], *, filename: str = "",
+                      display: str = "") -> Dict[str, Any]:
+        """把配置里的手动权威条目转为 Movie 字段（完全离线，不依赖豆瓣）。"""
+        raw_countries = entry.get("countries") or []
+        countries = norm_regions(" ".join(raw_countries) if isinstance(raw_countries, list) else str(raw_countries))
+        langs = entry.get("languages") or infer_languages(countries, filename)
+        if isinstance(langs, str):
+            langs = [langs]
+        poster = str(entry.get("poster_url") or "") or self.poster_overrides.get(sid, "")
+        try:
+            year = int(entry["year"]) if entry.get("year") else None
+        except (ValueError, TypeError):
+            year = None
+        try:
+            rating = float(entry["rating"]) if entry.get("rating") not in (None, "") else None
+        except (ValueError, TypeError):
+            rating = None
+        return {
+            "subject_id": sid,
+            "title": str(entry.get("title") or display or filename),
+            "original_title": str(entry.get("original_title") or ""),
+            "year": year,
+            "rating": rating,
+            "rating_count": entry.get("rating_count"),
+            "genres": list(entry.get("genres") or [])[:6],
+            "countries": countries,
+            "languages": list(langs)[:3],
+            "directors": list(entry.get("directors") or [])[:5],
+            "actors": list(entry.get("actors") or [])[:5],
+            "cover_url": poster,
+            "url": str(entry.get("url") or ""),
+            "duration": str(entry.get("duration") or ""),
+            "summary": str(entry.get("summary") or ""),
+            "source": "manual",
+            "updated_at": now_str(),
+        }
+
+    def _authoritative_sid(self, path: str) -> Optional[str]:
+        """手动条目优先，其次 id_overrides；二者存在明确覆盖关系时不走自动搜索。"""
+        entry = manual_entry_for_path(path, self.manual_entries)
+        if entry:
+            return str(entry["subject_id"])
+        return override_sid(path, self.overrides)
+
     def match_local(self, lf: LocalFile, report: SyncReport) -> None:
         """为单个本地文件匹配 subject_id 并补全详情。"""
         fname = os.path.basename(lf.path)
         parsed = parse_filename(lf.path)
-        # 1) 权威 ID 覆盖（最高优先级，杜绝搜索错配；即使详情请求失败也绝不回退搜索）
+        # 1) 手动权威条目（适用于豆瓣未收录/搜索错配且无法用豆瓣 ID 表示的影片）
+        entry = manual_entry_for_path(lf.path, self.manual_entries)
+        if entry:
+            sid = str(entry["subject_id"])
+            lf.subject_id = sid
+            data = self._manual_movie(sid, entry, filename=fname, display=parsed.display_cn)
+            self.store.upsert_movie(Movie(**data))
+            report.local_matched.append(lf.path)
+            return
+        # 2) 权威 ID 覆盖（最高豆瓣优先级，杜绝搜索错配；即使详情请求失败也绝不回退搜索）
         sid = override_sid(lf.path, self.overrides)
         if sid:
             sub = self.http.abstract(sid)
@@ -309,11 +372,11 @@ class DoubanService:
             report.errors.append(f"详情抓取失败: {lf.path} (id={cand_id})")
 
     def reconcile_overrides(self, report: SyncReport) -> None:
-        """纠正已登记本地文件的权威 ID 错配（新增/修改 id_overrides 后立即生效）。"""
-        if not self.overrides:
+        """纠正已登记本地文件的权威 ID 错配（新增/修改覆盖或手动条目后立即生效）。"""
+        if not (self.overrides or self.manual_entries):
             return
         for lf in self.store.all_local_files():
-            want = override_sid(lf.path, self.overrides)
+            want = self._authoritative_sid(lf.path)
             if not want or lf.subject_id == want:
                 continue
             old = lf.subject_id or "未匹配"
@@ -339,7 +402,9 @@ class DoubanService:
                 due = True
         local_sids = self.store.local_sids()
         watched_sids = self.store.all_watched_sids()
-        todo = [sid for sid in local_sids if sid not in watched_sids]
+        manual_sids = {str(v["subject_id"]) for v in self.manual_entries.values()}
+        todo = [sid for sid in local_sids
+                if sid not in watched_sids and sid.isdigit() and sid not in manual_sids]
         if not todo:
             if due:
                 self.store.set_state("rating_last_time", now_str())
@@ -387,11 +452,7 @@ class DoubanService:
             return False
 
     def _poster_url(self, url: str) -> str:
-        url = normalize_poster_url(url)
-        if not url:
-            return ""
-        url = re.sub(r"/[mls]_ratio_poster/", "/s_ratio_poster/", url)
-        return re.sub(r"\.(jpg|jpeg|png)(\?.*)?$", ".webp", url)
+        return poster_download_url(url)
 
     def _detail_cover(self, sid: str) -> str:
         """带短期负缓存的 rexxar 详情封面地址，避免反复撞 403 触发多轮退避。"""
@@ -404,6 +465,19 @@ class DoubanService:
             self._detail_failures.pop(sid, None)
         else:
             self._detail_failures[sid] = now + 1800.0
+        return url
+
+    def _tmdb_cover(self, sid: str, title: str, year: Optional[int]) -> str:
+        """豆瓣详情 403/无封面时，用可选 TMDB API Key 按片名+年份兜底查海报。"""
+        if not self.tmdb_api_key or not title or not hasattr(self.http, "tmdb_search_poster"):
+            return ""
+        try:
+            url = self.http.tmdb_search_poster(title, year, self.tmdb_api_key, self.tmdb_poster_size)
+        except Exception as exc:  # noqa: BLE001
+            log_line("poster", f"TMDB 海报查询失败: {sid} ({exc!r})")
+            return ""
+        if url:
+            log_line("poster", f"TMDB 补齐海报地址: {sid} -> {url}")
         return url
 
     def sync_posters(self, report: SyncReport, *, max_resolve: int = 120,
@@ -432,29 +506,71 @@ class DoubanService:
         if not missing:
             return
 
+        # 0) 本地手动海报直接落盘（零网络、最高优先级，供豆瓣详情 403 的影片兜底）
+        prefix = str(self.cfg.section("storage").get("poster_url_prefix", "/posters/"))
+        renderer_posters = getattr(getattr(self, "renderer", None), "poster_paths", None)
+        manual_sids = {str(v["subject_id"]) for v in self.manual_entries.values()}
+        for mov in missing:
+            ov = self.poster_overrides.get(mov.subject_id, "")
+            if not ov or ov.startswith("http") or not Path(ov).is_file():
+                continue
+            try:
+                data = Path(ov).read_bytes()
+                if is_image_bytes(data, min_bytes=1):
+                    (self.poster_dir / f"{mov.subject_id}.webp").write_bytes(data)
+                    self.store.set_cover_url(mov.subject_id, prefix + mov.subject_id + ".webp")
+                    if isinstance(renderer_posters, dict):
+                        renderer_posters[mov.subject_id] = prefix + mov.subject_id + ".webp"
+                    report.posters_resolved += 1
+                    report.posters_downloaded += 1
+                    log_line("poster", f"手动海报落盘: {mov.subject_id} ({len(data)}B) <- {ov}")
+                else:
+                    msg = f"手动海报非图片: {mov.subject_id} <- {ov}"
+                    report.poster_errors.append(msg)
+                    report.errors.append(msg)
+                    log_line("poster", msg)
+            except OSError as exc:
+                msg = f"手动海报读取失败: {mov.subject_id} <- {ov} ({exc!r})"
+                report.poster_errors.append(msg)
+                report.errors.append(msg)
+                log_line("poster", msg)
+        missing = [m for m in missing if not self._valid_poster_file(m.subject_id)]
+        if not missing:
+            log_line("poster", f"海报补齐结束({scope}): 手动海报已补齐, 耗时 {time.monotonic() - t0:.1f}s")
+            return
+
         # 1) 补取/修正 cover_url（限量，避免大批量触发豆瓣限流）
         need_url = [
             m for m in missing
-            if not normalize_poster_url(m.cover_url)
-            or normalize_poster_url(m.cover_url) != str(m.cover_url or "").strip()
+            if not poster_download_url(m.cover_url)
+            or poster_download_url(m.cover_url) != str(m.cover_url or "").strip()
+            or m.subject_id in self.poster_overrides
         ]
         for mov in need_url[:max(0, max_resolve)]:
             url = ""
-            # 历史误存的 HTML 照片页里带有精确的 CDN 主图地址，优先复用（含 imgN 节点）
-            bad = self.poster_dir / f"{mov.subject_id}.webp"
-            if bad.is_file() and bad.stat().st_size < 200_000:
-                try:
-                    head = bad.open("rb").read(64)
-                except OSError:
-                    head = b""
-                if head.lstrip().lower().startswith((b"<!doctype", b"<html")):
-                    url = photo_page_image_url(bad.read_text(encoding="utf-8", errors="ignore"))
+            ov = self.poster_overrides.get(mov.subject_id, "")
+            if ov.startswith("http"):
+                url = poster_download_url(ov)
             if not url:
-                url = normalize_poster_url(mov.cover_url)
+                # 历史误存的 HTML 照片页里带有精确的 CDN 主图地址，优先复用（含 imgN 节点）
+                bad = self.poster_dir / f"{mov.subject_id}.webp"
+                if bad.is_file() and bad.stat().st_size < 200_000:
+                    try:
+                        head = bad.open("rb").read(64)
+                    except OSError:
+                        head = b""
+                    if head.lstrip().lower().startswith((b"<!doctype", b"<html")):
+                        url = photo_page_image_url(bad.read_text(encoding="utf-8", errors="ignore"))
             if not url:
-                url = self._detail_cover(mov.subject_id)
-                if not url and self._detail_failures.get(mov.subject_id, 0.0) > time.monotonic():
-                    log_line("poster", f"海报地址近期失败，跳过重试: {mov.subject_id}")
+                url = poster_download_url(mov.cover_url)
+            if not url:
+                # 手动条目/合成 ID 不走豆瓣详情，避免无效 403 请求
+                if mov.subject_id.isdigit() and mov.subject_id not in manual_sids:
+                    url = self._detail_cover(mov.subject_id)
+                    if not url and self._detail_failures.get(mov.subject_id, 0.0) > time.monotonic():
+                        log_line("poster", f"海报地址近期失败，跳过重试: {mov.subject_id}")
+                    if not url:
+                        url = self._tmdb_cover(mov.subject_id, mov.title, mov.year)
             if url:
                 url = self._poster_url(url)
                 self.store.set_cover_url(mov.subject_id, url)
@@ -492,8 +608,6 @@ class DoubanService:
             except Exception as exc:  # noqa: BLE001
                 return sid, url, False, 0, repr(exc)
 
-        prefix = str(self.cfg.section("storage").get("poster_url_prefix", "/posters/"))
-        renderer_posters = getattr(getattr(self, "renderer", None), "poster_paths", None)
         failed = 0
         with ThreadPoolExecutor(max_workers=max(1, self.poster_workers)) as ex:
             futures = [ex.submit(work, item) for item in todo]

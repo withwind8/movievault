@@ -53,7 +53,7 @@ def test_build_movies_view(store):
     assert rows["1"]["watched"] is True
     assert rows["1"]["my_rating"] == 4
     assert rows["1"]["files"] == ["a.mp4"]
-    assert rows["2"]["local"] is False and rows["2"]["watched"] is False  # 仅元数据
+    assert "2" not in rows  # 孤立元数据（既无本地也无已看）不展示
     assert rows["3"]["local"] is False and rows["3"]["watched"] is True   # 仅豆瓣记录
     # watched 记录本身带标题时应作为兜底
     store.upsert_watched(WatchedRecord(subject_id="3", title="看过C"))
@@ -96,5 +96,19 @@ def test_refresh_local_stats_and_file_mtime(store):
 
 def test_year_in_original_title_is_sanitized(store):
     store.upsert_movie(Movie(subject_id="1", title="千与千寻", original_title="2001", year=2001))
+    store.upsert_local_file(LocalFile(path="千与千寻.2001.mkv", subject_id="1"))
     row = store.build_movies_view()[0]
     assert row["original_title"] == ""
+
+
+def test_prune_orphan_movies(store):
+    """纠正错配后残留的旧影片记录要能从库中彻底清理。"""
+    store.upsert_movie(Movie(subject_id="34951617", title="平安夜", year=2021))
+    store.upsert_movie(Movie(subject_id="1407149", title="寂静的夜", year=2002))
+    store.upsert_movie(Movie(subject_id="100", title="已看", year=2000))
+    store.upsert_local_file(LocalFile(path="a.mp4", subject_id="1407149"))
+    store.upsert_watched(WatchedRecord(subject_id="100"))
+    assert store.prune_orphan_movies() == ["34951617"]
+    assert store.get_movie("34951617") is None
+    assert store.get_movie("1407149") is not None
+    assert store.get_movie("100") is not None

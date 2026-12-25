@@ -165,7 +165,7 @@ curl -X POST http://<主机IP>:8080/api/notify \
 A：检查 `douban.user_id` 是否正确、`douban.enabled` 是否为 true；看 `docker compose logs` 中的同步摘要与提示。被限流时调大 `network.request_delay` 与 `circuit_cooldown`。
 
 **Q：海报显示不出来？**
-A：首次同步会下载海报；确认 `./data/posters/` 有文件、`/api/movies` 返回的 `cover` 以 `/posters/` 开头。同步会自动为缺少 `cover_url` 的影片从豆瓣详情补取海报地址；若同步摘要提示「海报地址获取失败」（个别豆瓣条目详情接口返回 403，且已从搜索索引移除），可手动下载该片海报，命名为 `{subject_id}.webp` 放入 `./data/posters/`，刷新页面即可（同步不会覆盖已存在的大于 500 字节的海报文件）。
+A：优先按「八·六、未收录影片手动补录与海报兜底」配置 `poster_overrides`（推荐，配置持久化、重建容器后仍生效）。也可临时把海报文件命名为 `{subject_id}.webp` 放入 `./data/posters/` 并刷新页面（同步不会覆盖已存在的大于 500 字节的海报文件；但删除海报文件或重建数据卷后会丢失，故推荐配置兜底）。
 
 **Q：端口冲突？**
 A：改 `.env` 的 `MOVIELIB_HOST_PORT`（冒号左侧），如 `8081`。
@@ -199,6 +199,83 @@ A：容器内时区由 `TZ`（默认 `Asia/Shanghai`）决定，日志内容的�
 - **海报版本化**：海报 URL 形如 `/posters/{sid}.webp?v={mtime_ns}`，版本化 URL 返回 `private, max-age=31536000, immutable`；海报被重下或替换时 URL 版本立即变化，浏览器缓存自动失效，不会滞后。旧的无版本 URL 仍按 `no-cache` + ETag 校验。
 - **海报按需加载**：前端按当前可视列数与卡片行高计算，只加载「可视区域 + 1 行」海报，滚动/缩放窗口时增量补充；不使用浏览器原生 `loading="lazy"`（其预取距离过大，且内联加载回调会触发 Chrome 干预提示）。
 - **反代注意**：若反向代理自行下发 `Permissions-Policy` 等响应头，请移除当前浏览器不识别的旧特性（如 `browsing-topics`、`run-ad-action`、`join-ad-interest-group`、`attribution-reporting`），否则控制台会输出 `Error with Permissions-Policy header: Unrecognized feature` 警告；该头由反代生成，应用本身不设置。反向代理应透传 `Content-Encoding`、`ETag`、`Vary` 与 `Cache-Control`。
+
+## 八·六、未收录影片手动补录与海报兜底
+
+### 自动匹配与纠错机制
+
+1. 自动匹配现在有**严格校验**：候选片名必须与解析出的中文片名一致（或仅带副标题/续集后缀、或高度相似且年份差 ≤ 1 年），且年份差 ≤ 2 年；不合格候选一律拒绝，宁可提示「未匹配」，也不会把错片写入数据库（例如《大同》2015 不再错配《天下大同》2012 纪录片）。
+2. 匹配优先级：`douban.manual_entries`（手动权威条目）→ `douban.id_overrides`（豆瓣权威 ID）→ 豆瓣搜索 + 严格打分。
+3. 修改任一覆盖配置后，下次同步会执行 `reconcile_overrides` 自动纠正已有本地文件的错配，并调用 `prune_orphan_movies` 清理**既无本地文件、又无已看记录**的旧错配影片及其海报，页面不会再出现残留卡片。
+
+### 场景 A：豆瓣有条目，但搜索匹配错误
+
+在 `config.yaml` 的 `douban.id_overrides` 登记关键词 → 豆瓣 `subject_id`（关键词建议含年份或原名，最长优先）：
+
+```yaml
+douban:
+  id_overrides:
+    "平安夜.Silent.Night.2002": "1407149"
+    "切肤之爱": "1302047"
+    "自杀俱乐部": "3240436"
+```
+
+详情请求仍由豆瓣完成，评分、简介、演员等自动同步。
+
+### 场景 B：豆瓣未收录（或被下架），无法用豆瓣 ID 表示
+
+使用 `douban.manual_entries`，完全离线构建元数据：
+
+```yaml
+douban:
+  manual_entries:
+    "大同.Datong.2015":                 # 文件名子串（最长关键词优先）
+      subject_id: "manual_datong_2015"  # 唯一合成 ID：manual_ 前缀，勿用豆瓣数字 ID
+      title: "大同"
+      original_title: "The Chinese Mayor"
+      year: 2015
+      genres: ["纪录片"]
+      countries: ["中国大陆"]
+      languages: ["汉语普通话", "山西大同方言"]
+      directors: ["周浩"]
+      actors: ["耿彦波"]
+      duration: "86分钟"
+      url: "https://www.imdb.com/title/tt4056808/"   # 非豆瓣链接会展示为卡片跳转地址
+      summary: "又名《中国市长》，周浩执导、赵琦监制的纪录片。"
+```
+
+要点：
+- `subject_id` 必须唯一且匹配 `[A-Za-z0-9_-]{1,64}`；推荐 `manual_<片名>_<年份>`，**不要**复用任何豆瓣 ID，也不要填不存在的豆瓣数字 ID。
+- 手动条目的评分留空（页面显示「暂无」），不会用其它站点评分冒充豆瓣评分，也不会被评分刷新任务覆盖或误请求豆瓣接口。
+- 海报见场景 C 的 `poster_overrides`；不配置时显示「暂无海报」占位，不影响播放与筛选。
+
+### 场景 C：豆瓣有条目但海报获取失败
+
+**根因分析**：`subject_abstract` 接口已不再返回封面；补取封面依赖 `m.douban.com/rexxar/api/v2/movie/{id}`。部分限制级/被下架影片（如 `1302047`《切肤之爱》、《3240436`《自杀俱乐部》）该详情接口持续返回 `403`，同时豆瓣搜索也检索不到原条目，网页版又触发 `sec.douban.com` 风控校验，导致自动化链路拿不到海报地址。程序已有 1800s 负缓存避免反复撞 403，但对这些条目需要兜底。
+
+优先级从高到低：
+1. **`poster_overrides`（推荐，本地文件，零网络）**：把海报放到 `./data/manual_posters/`（容器内 `/data/manual_posters/`），配置绝对路径：
+
+   ```yaml
+   douban:
+     poster_overrides:
+       "manual_datong_2015": "/data/manual_posters/manual_datong_2015.png"
+       "1302047": "/data/manual_posters/1302047.jpg"
+       "3240436": "/data/manual_posters/3240436.jpg"
+   ```
+
+   同步时会校验图片魔数并复制到 `./data/posters/{subject_id}.webp`，前端按常规版本化 URL 展示，可长期缓存且在文件更新后立即失效。容器重建、数据库重建后配置与图片仍在，不会回归无图状态。
+2. **`poster_overrides` 外链**：也可填 `https://image.tmdb.org/t/p/w500/...jpg` 或 `https://upload.wikimedia.org/...png`；外链保持原扩展名请求（不会像豆瓣 CDN 那样改写成 `.webp`），下载到本地后才存为 `{subject_id}.webp`。
+3. **可选 TMDB 自动兜底**：申请免费 TMDB API Key 后配置 `network.tmdb_api_key`，豆瓣详情失败时自动按「片名 + 年份（±1 年）」查询 TMDB 海报。无 Key 时静默跳过，不影响主流程。
+
+### 以后遇到类似影片的标准处理步骤
+
+1. 确认影片是否真的在豆瓣：用 `id_overrides` 或豆瓣搜索按「中文名 + 年份」核对；若同名不同年/不同片，切勿强行绑定。
+2. 仅文件名匹配错 → 加 `id_overrides`；豆瓣未收录 → 加 `manual_entries`（合成 ID）。
+3. 从可靠公开来源（Wikipedia / IMDb / TMDB / 豆瓣图片 CDN）核对片名、年份、导演、片长，并下载海报到 `./data/manual_posters/{subject_id}.<ext>`。
+4. 在 `config.yaml` 写好 `poster_overrides`（本地路径优先），若评分是豆瓣分则无需手填；非豆瓣分不要填入 `rating`。
+5. 重启容器或触发一次同步（`POST /api/sync?mode=local`，带 `X-API-Token`）使配置生效；检查日志中的「纠正匹配」「手动海报落盘」「清理孤立元数据」，刷新页面确认卡片与海报正确、旧错配条目已消失。
+6. 同步会定期覆盖手动条目的元数据吗？不会：`manual_entries` 完全离线，评分刷新也跳过合成 ID；`poster_overrides` 始终优先于豆瓣补取地址。
 
 ## 九、安全提示（公网暴露前必读）
 

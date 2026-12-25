@@ -9,6 +9,7 @@ import os
 import threading
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 from .config import Config
@@ -87,6 +88,8 @@ class SyncEngine:
             parts.append(f"海报地址补齐{report.posters_resolved}")
         if report.posters_downloaded:
             parts.append(f"海报新增{report.posters_downloaded}")
+        if report.orphans_removed:
+            parts.append(f"清理孤立元数据{len(report.orphans_removed)}")
         if rebuilt and parts:
             parts.append("页面已重建")
         counts = self.store.counts()
@@ -99,6 +102,19 @@ class SyncEngine:
         )
         if report.errors:
             self._log_line(f"提示 {len(report.errors)} 条: {self._brief(report.errors, 2)}")
+
+    def _prune_orphans(self, report: SyncReport) -> None:
+        sids = self.store.prune_orphan_movies()
+        if not sids:
+            return
+        poster_dir = Path(str(self.cfg.section("storage").get("poster_dir", "/data/posters")))
+        for sid in sids:
+            try:
+                (poster_dir / f"{sid}.webp").unlink(missing_ok=True)
+            except OSError:
+                pass
+        report.orphans_removed = sids
+        self._log_line(f"清理孤立元数据 {len(sids)} 条（{self._brief(sids)}）")
 
     def run(self, *, force: bool = False, rebuild: Optional[bool] = None,
             mode: str = "all") -> SyncOutcome:
@@ -173,7 +189,11 @@ class SyncEngine:
             self.douban.sync_posters(report, local_only=(mode == "local"))
             mark("海报补齐")
 
-            # 4) 重建网页
+            # 4) 清理孤立元数据（既无本地文件又无已看记录，如纠错后残留的旧错配条目）
+            self._prune_orphans(report)
+            mark("孤立清理")
+
+            # 5) 重建网页
             do_rebuild = rebuild
             if do_rebuild is None:
                 do_rebuild = bool(self.cfg.section("scheduler").get("rebuild_after_sync", True))

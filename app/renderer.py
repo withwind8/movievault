@@ -33,6 +33,10 @@ def _slim(movie: Dict[str, Any]) -> Dict[str, Any]:
         if v is None or v == "" or v == [] or v is False or v == 0:
             continue
         out[key] = v
+    # 手动补录影片（subject_id 非纯数字）可能需要外部资料链接；豆瓣链接由前端按 sid 推导
+    url = str(movie.get("url") or "")
+    if url.startswith("http") and "movie.douban.com/subject/" not in url:
+        out["url"] = url
     return out
 
 

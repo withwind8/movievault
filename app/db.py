@@ -195,6 +195,23 @@ class Store:
         with self.transaction() as conn:
             conn.execute("DELETE FROM movies WHERE subject_id=?", (subject_id,))
 
+    def prune_orphan_movies(self) -> List[str]:
+        """删除既无本地文件又无已看记录的孤立元数据，返回被删除的 subject_id。
+
+        典型来源：手动改 id_overrides 纠正错配后，旧的错误匹配条目残留在 movies 表，
+        既不能播放也不在已看记录中，却会出现在页面上，属于脏数据。
+        """
+        with self.transaction() as conn:
+            rows = conn.execute(
+                "SELECT subject_id FROM movies WHERE "
+                "subject_id NOT IN (SELECT DISTINCT subject_id FROM local_files WHERE subject_id<>'') "
+                "AND subject_id NOT IN (SELECT subject_id FROM watched)"
+            ).fetchall()
+            sids = [r["subject_id"] for r in rows]
+            if sids:
+                conn.executemany("DELETE FROM movies WHERE subject_id=?", [(s,) for s in sids])
+        return sids
+
     # ------------------------------ 本地文件 ------------------------------
     def upsert_local_file(self, lf: LocalFile, *, conn: Optional[sqlite3.Connection] = None) -> None:
         sql = (
@@ -323,11 +340,8 @@ class Store:
             m = movies.get(sid)
             rows[sid] = self._compose(sid, m, w, None, [], [])
 
-        # 3) 仅有元数据、既无本地也无已看（极少，如手工补录）
-        for sid, m in movies.items():
-            if sid not in rows:
-                rows[sid] = self._compose(sid, m, None, None, [], [])
-
+        # 不再展示「仅有元数据、既无本地也无已看」的孤立记录：
+        # 这类记录通常是错配/改覆盖后残留的脏数据，手工补录一律绑定到实际本地文件。
         return list(rows.values())
 
     @staticmethod

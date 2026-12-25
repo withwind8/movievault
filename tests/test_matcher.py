@@ -4,8 +4,8 @@ from __future__ import annotations
 import pytest
 
 from app.matcher import (
-    infer_languages, norm_regions, override_sid, parse_abstract,
-    pick_best, score_candidate,
+    infer_languages, is_plausible_candidate, manual_entry_for_path, norm_regions,
+    override_sid, parse_abstract, pick_best, poster_download_url, score_candidate,
 )
 from app.scanner import ParsedName
 
@@ -67,3 +67,39 @@ def test_parse_abstract_bad_rate():
     m = parse_abstract("1", sub)
     assert m["rating"] is None
     assert m["languages"] == ["其他"]
+
+
+def test_strict_match_rejects_substring_and_year_mismatch():
+    """「大同.Datong.2015」绝不能错配「天下大同」(2012 纪录片)。"""
+    parsed = ParsedName(cn="大同", en="Datong", year=2015, display_cn="大同")
+    wrong = {"id": "10759922", "title": "天下大同\u200e", "year": "2012"}
+    assert not is_plausible_candidate(wrong, parsed)
+    assert pick_best([wrong], parsed) is None
+    # 同名但年份相差 3 年同样拒绝
+    assert not is_plausible_candidate({"id": "x", "title": "大同", "year": "2012"}, parsed)
+    # 完全一致 / 带副标题的同年候选应通过
+    assert is_plausible_candidate({"id": "y", "title": "大同", "year": "2015"}, parsed)
+    assert is_plausible_candidate({"id": "z", "title": "大同：中国市长", "year": "2015"}, parsed)
+
+
+def test_manual_entry_for_path_longest_key():
+    entries = {
+        "大同": {"subject_id": "manual_short"},
+        "大同.Datong.2015": {"subject_id": "manual_datong_2015", "title": "大同"},
+    }
+    assert manual_entry_for_path("大同.Datong.2015.1080p.mp4", entries)["subject_id"] == "manual_datong_2015"
+    assert manual_entry_for_path("其他.mp4", entries) is None
+
+
+def test_poster_download_url_keeps_external_links():
+    """外链海报不得被当作豆瓣 CDN 改写扩展名。"""
+    assert poster_download_url("https://img9.doubanio.com/view/photo/l/public/p1.jpg") == \
+        "https://img9.doubanio.com/view/photo/l/public/p1.webp"
+    assert poster_download_url("https://img3.doubanio.com/view/photo/m_ratio_poster/public/p1.jpg") == \
+        "https://img3.doubanio.com/view/photo/s_ratio_poster/public/p1.webp"
+    assert poster_download_url("https://image.tmdb.org/t/p/w500/abc.jpg") == \
+        "https://image.tmdb.org/t/p/w500/abc.jpg"
+    assert poster_download_url("https://upload.wikimedia.org/wikipedia/en/b/bb/The_Chinese_Mayor.png") == \
+        "https://upload.wikimedia.org/wikipedia/en/b/bb/The_Chinese_Mayor.png"
+    assert poster_download_url("https://movie.douban.com/photos/photo/2196695849/") == \
+        "https://img3.doubanio.com/view/photo/s_ratio_poster/public/p2196695849.webp"

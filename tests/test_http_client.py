@@ -58,6 +58,18 @@ def test_abstract_checks_r_code(cfg, monkeypatch):
     assert http.abstract("1") is None
 
 
+def test_tmdb_search_poster_filters_by_year(cfg, monkeypatch):
+    http = DoubanHTTP(cfg, sleep=lambda _: None)
+    monkeypatch.setattr(http, "get_json", lambda u, k: {"results": [
+        {"poster_path": "/wrong.jpg", "release_date": "2014-01-01"},
+        {"poster_path": "/right.jpg", "release_date": "2001-10-29"},
+    ]})
+    assert http.tmdb_search_poster("自杀俱乐部", 2002, "key") == \
+        "https://image.tmdb.org/t/p/w500/right.jpg"
+    monkeypatch.setattr(http, "get_json", lambda u, k: None)
+    assert http.tmdb_search_poster("自杀俱乐部", 2002, "key") == ""
+
+
 def test_single_403_request_counts_once_for_circuit(cfg, monkeypatch):
     """同一次请求的 3 次 403 重试只记 1 次熔断，不会触发 60s 全局冷却。"""
     slept = []

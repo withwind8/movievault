@@ -843,7 +843,7 @@ function cardHTML(m){
   const mineBox=m.watched?`<div class="mine-box"><span class="mine-tag">✓ 已看</span>${myStars}${myDate}</div>`:'';
   const myComment=(m.watched && m.comment)?`<div class="mine-comment" title="${esc(m.comment)}">“${esc(m.comment)}”</div>`:'';
   const tip=`${title}${m.watched?' · 已看'+(m.my_date?' '+m.my_date:''):''}${m.local?' · 本地可看':''}`;
-  const doubanUrl = m.url || (m.subject_id ? `https://movie.douban.com/subject/${encodeURIComponent(m.subject_id)}/` : '');
+  const doubanUrl = m.url || (/^\d+$/.test(m.subject_id||'') ? `https://movie.douban.com/subject/${encodeURIComponent(m.subject_id)}/` : '');
   const link = doubanUrl ? `href="${esc(doubanUrl)}" target="_blank" rel="noopener"` : '';
   const playBar=m.playable?`<div class="play-bar"><span class="play-btn" role="button" tabindex="0" data-play="${esc(m.subject_id)}" aria-label="播放 ${title}">▶ 播放</span></div>`:'';
   return `<a class="card" ${link} title="${esc(tip)}">

@@ -288,3 +288,109 @@ def test_detail_failure_short_circuits_retries(cfg, store, fake_http):
     svc.sync_posters(r2)
     assert http.calls.count(("detail", "1302047")) == 1
     assert r2.poster_errors
+
+
+def test_reconcile_removes_stale_movie_and_orphan_on_sync(cfg, store, fake_http, tmp_path):
+    """纠正错配后，旧的错误影片条目不得残留于数据库或页面。"""
+    from app.models import LocalFile
+    fname = "平安夜.Silent.Night.2002.1080p.WEBRip.x264-RARBG.mp4"
+    (tmp_path / fname).write_bytes(b"video")
+    cfg.section("douban")["id_overrides"] = {"平安夜.Silent.Night.2002": "1407149"}
+    store.upsert_movie(Movie(subject_id="34951617", title="平安夜", year=2021))
+    store.upsert_local_file(LocalFile(path=fname, subject_id="34951617"))
+    http = fake_http(abstracts={"1407149": {"title": "寂静的夜 Silent Night (2002)", "release_year": "2002"}})
+    engine = SyncEngine(cfg, store, http, DoubanService(cfg, store, http), DummyRenderer())
+
+    outcome = engine.run(mode="local")
+    assert outcome.ok
+    assert store.get_movie("34951617") is None
+    assert store.get_movie("1407149") is not None
+    assert outcome.report.orphans_removed == ["34951617"]
+    assert all(r["subject_id"] != "34951617" for r in store.build_movies_view())
+
+
+def test_manual_entry_binds_offline_movie(cfg, store, fake_http, tmp_path):
+    """豆瓣未收录影片通过 manual_entries 离线绑定，绝不触发搜索/详情请求。"""
+    from app.models import LocalFile
+    fname = "大同.Datong.2015.1080p.WEBRip.mp4"
+    (tmp_path / fname).write_bytes(b"video")
+    cfg.section("douban")["manual_entries"] = {
+        "大同.Datong.2015": {
+            "subject_id": "manual_datong_2015",
+            "title": "大同", "original_title": "The Chinese Mayor", "year": 2015,
+            "genres": ["纪录片"], "countries": ["中国大陆"], "directors": ["周浩"],
+            "duration": "86分钟", "url": "https://www.imdb.com/title/tt4056808/",
+        }
+    }
+    http = fake_http()
+    engine = SyncEngine(cfg, store, http, DoubanService(cfg, store, http), DummyRenderer())
+    outcome = engine.run(mode="local")
+    assert outcome.ok
+    assert store.all_local_files()[0].subject_id == "manual_datong_2015"
+    mov = store.get_movie("manual_datong_2015")
+    assert mov.title == "大同" and mov.year == 2015 and mov.source == "manual"
+    assert mov.countries == ["中国大陆"] and mov.directors == ["周浩"]
+    assert http.calls == []  # 全程零网络
+
+
+def test_manual_entry_reconciles_existing_wrong_match(cfg, store, fake_http):
+    """在 manual_entries 新增条目后，已有的错配本地文件自动纠正。"""
+    from app.models import LocalFile
+    fname = "大同.Datong.2015.1080p.mp4"
+    cfg.section("douban")["manual_entries"] = {
+        "大同.Datong.2015": {"subject_id": "manual_datong_2015", "title": "大同", "year": 2015}
+    }
+    store.upsert_movie(Movie(subject_id="10759922", title="天下大同", year=2012))
+    store.upsert_local_file(LocalFile(path=fname, subject_id="10759922"))
+    douban = DoubanService(cfg, store, fake_http())
+    rep = SyncReport()
+    douban.reconcile_overrides(rep)
+    assert store.all_local_files()[0].subject_id == "manual_datong_2015"
+    assert rep.local_rematched
+
+
+def test_manual_poster_override_local_file(cfg, store, fake_http, tmp_path):
+    """本地手动海报直接落盘，且不再请求豆瓣详情。"""
+    from pathlib import Path
+    src = tmp_path / "1302047.jpg"
+    src.write_bytes(b"\xff\xd8\xff\xe0" + b"x" * 1000)
+    cfg.section("douban")["poster_overrides"] = {"1302047": str(src)}
+    store.upsert_movie(Movie(subject_id="1302047", title="切肤之爱", cover_url=""))
+    http = fake_http(details={})
+    rep = SyncReport()
+    DoubanService(cfg, store, http).sync_posters(rep)
+    poster = Path(cfg.section("storage")["poster_dir"]) / "1302047.webp"
+    assert poster.read_bytes() == src.read_bytes()
+    assert rep.posters_downloaded == 1
+    assert ("detail", "1302047") not in http.calls
+
+
+def test_manual_poster_override_http_keeps_external_url(cfg, store, fake_http):
+    """外链海报覆盖豆瓣地址，且不把 .jpg/.png 改写成 .webp。"""
+    url = "https://image.tmdb.org/t/p/w500/zwGaUMm0wAqi0wkO7LJDlwoA5LP.jpg"
+    cfg.section("douban")["poster_overrides"] = {"1302047": url}
+    store.upsert_movie(Movie(subject_id="1302047", title="切肤之爱", cover_url=""))
+    http = fake_http(details={})
+    rep = SyncReport()
+    DoubanService(cfg, store, http).sync_posters(rep)
+    assert rep.posters_downloaded == 1
+    assert store.get_movie("1302047").cover_url == url
+    assert ("poster", url) in http.calls
+    assert ("detail", "1302047") not in http.calls
+
+
+def test_tmdb_fallback_when_douban_detail_denied(cfg, store, fake_http, monkeypatch):
+    """豆瓣详情 403 时，配置 TMDB Key 后自动按片名+年份兜底取海报。"""
+    from app.http_client import DoubanHTTP
+    url = "https://image.tmdb.org/t/p/w500/9IjvznJhjlGu1fmKZ546nEf3hu7.jpg"
+    cfg.section("network")["tmdb_api_key"] = "test-key"
+    store.upsert_movie(Movie(subject_id="3240436", title="自杀俱乐部", year=2002, cover_url=""))
+    http = fake_http(details={}, poster=FAKE_POSTER)
+    monkeypatch.setattr(http, "tmdb_search_poster",
+                        lambda title, year, key, size: url if year == 2002 else "")
+    svc = DoubanService(cfg, store, http)
+    rep = SyncReport()
+    svc.sync_posters(rep)
+    assert rep.posters_resolved == 1 and rep.posters_downloaded == 1
+    assert ("poster", url) in http.calls
+    assert svc.tmdb_api_key == "test-key"

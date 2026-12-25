@@ -92,6 +92,10 @@ class FakeHTTP:
         self.calls.append(("poster", url))
         return self.poster_data or None
 
+    def tmdb_search_poster(self, title, year, api_key, size="w500"):
+        self.calls.append(("tmdb", title, year))
+        return ""
+
 
 @pytest.fixture
 def fake_http():

@@ -50,6 +50,10 @@ DEFAULTS: Dict[str, Any] = {
         "page_size": 50,
         "sync_my_rating": True,
         "id_overrides": {},
+        # 豆瓣未收录/搜索错配影片的手动权威条目（键为文件名子串，值为完整元数据）
+        "manual_entries": {},
+        # 海报地址兜底：{subject_id: 图片URL 或容器内本地图片路径}
+        "poster_overrides": {},
     },
     "storage": {
         "data_dir": "/data",
@@ -84,6 +88,9 @@ DEFAULTS: Dict[str, Any] = {
         "circuit_cooldown": 60,
         "poster_workers": 4,
         "user_agents": [],
+        # 可选：豆瓣详情 403 时用 TMDB 兜底查海报（免费 API Key）
+        "tmdb_api_key": "",
+        "tmdb_poster_size": "w500",
     },
     "notifier": {
         "enabled": False,
