@@ -292,19 +292,30 @@ assert(__els['#syncWrap'].classList.contains('open'), 'sync menu opens');
   assert(JSON.parse(__fetchCalls[0].opts.body).mode === 'local', 'sync mode sent');
   assert(__els['#pageToast'].textContent.includes('本地新增1'), 'sync summary toast');
 
-  // 播放器内核可选：默认原生，可切换内置解码器再切回
+  // 播放器内核可选：默认原生，不记住偏好，可切换内置解码器再切回
   assert(__els['#playerEngine'].textContent === '原生', 'default native engine');
   window.customElements = { get: tag => (tag === 'movi-player' ? function(){} : null) };
   closePlayer();
+  openPlayer('42');
   __els['#playerEngine']._emit('click');
-  assert(JSON.parse(__store['movievault_player_pref_v1']).engine === 'builtin', 'engine pref saved');
+  assert(JSON.parse(__store['movievault_player_pref_v1']).engine === undefined, 'engine pref not persisted');
   assert(__els['#playerEngine'].textContent === '内置解码', 'engine button shows builtin');
   openPlayer('42');
+  await new Promise(r => setTimeout(r, 10));
+  assert(__els['#playerEngine'].textContent === '原生', 'reopen resets to native');
+  __els['#playerEngine']._emit('click');
   await new Promise(r => setTimeout(r, 10));
   assert(__els['#playerBuiltin'].children.length === 1, 'builtin player mounted');
   const mv = __els['#playerBuiltin'].children[0];
   assert(mv.getAttribute('src') === '/media/42', 'builtin src set');
   assert(mv.getAttribute('wasmurl') === '/static/movi-player/0.4.1/movi.wasm', 'builtin wasm url set');
+  assert(mv.getAttribute('buffersize') === '2', 'minimal buffer window');
+  assert(mv.getAttribute('probesize') === '512kb', 'small probe window');
+  assert(mv.getAttribute('startat') === '120', 'resume position passed via startat');
+  const tracks = mv.children.filter(c => c.tagName === 'TRACK');
+  assert(tracks.length === 2, 'external subtitles passed to builtin player');
+  assert(tracks[0].getAttribute('srclang') === 'ext-0' && tracks[0].getAttribute('label').includes('外置'), 'external subtitle labelled');
+  assert(tracks[0].getAttribute('src') === '/subtitles/42/0.vtt', 'external subtitle url');
   assert(__els['#playerVideo'].hidden === true && __els['#playerSub'].disabled === true, 'native hidden in builtin mode');
   __els['#playerEngine']._emit('click');
   assert(__els['#playerBuiltin'].children.length === 0, 'builtin unmounted when switched back');

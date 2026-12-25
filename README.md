@@ -102,6 +102,7 @@ docker run -d --name movievault --restart unless-stopped \
 | GET | `/media/{sid}` | 影片视频流（支持 `Range` 拖动与 `HEAD`；`?download=1` 作为附件下载） |
 | GET | `/subtitles/{sid}/{n}.vtt` | 字幕（服务端从同目录 `.srt`/`.ass` 转 WebVTT） |
 | GET | `/static/movi-player/0.4.1/*` | 内置解码播放器静态资源（JS / WASM，同源白名单下发） |
+| GET | `/static/jassub/2.5.39/*` | 内嵌 ASS/SSA 字幕渲染所需资源（JASSUB / libass-wasm / 开源中文字体，按需加载） |
 | GET | `/api/status` | 同步状态与统计 |
 | GET | `/api/movies` | 电影数据 JSON |
 | GET | `/api/health` | 健康检查（始终公开，用于容器健康检查） |
@@ -110,10 +111,10 @@ docker run -d --name movievault --restart unless-stopped \
 
 > 未设置 `auth.password` 时服务保持公开访问（除 `POST /api/sync` 与可选的 `/api/notify`）；设置后除 `/login`、`/api/login`、`/api/health` 与通知钩子外均需登录。**如要暴露到公网，请先阅读 [`docs/DEPLOY.md`](docs/DEPLOY.md) 的「安全提示」**——建议设置访问密码并置于 HTTPS 反向代理之后，不要直接暴露 8080 端口。
 
-**播放器说明**：播放器标题栏的「原生 / 内置解码」按钮可切换内核（偏好保存在本地，切换时保留当前播放进度）：
+**播放器说明**：每次打开影片默认「原生」，可在标题栏点「原生 / 内置解码」临时切换内核（**不记忆内核偏好**，切换时保留当前播放进度与续播位置）：
 
 - **原生**：直接把影片流交给浏览器 `<video>`，最省电；能否解码取决于浏览器内置解码器（MP4/H.264、WebM 等通常可播；MKV/HEVC/AC3 等可能无声或无法播放）。外挂字幕仅识别与影片**同目录、同主体名**的文件（如 `电影.mp4` 对应 `电影.srt`、`电影.zh.srt`、`电影.en.ass`），不会读取子目录。
-- **内置解码**：按需加载自托管的 [movi-player](https://github.com/MrUjjwalG/movi-player)（WASM + WebCodecs，首次约 2~3MB 压缩传输，浏览器缓存后复用），通过 HTTP Range 读取影片并在浏览器端解复用/解码，支持 MKV / HEVC 10bit / 多音轨切换 / 内嵌 SRT·ASS·PGS 字幕，服务端仍**不安装 ffmpeg、不转码、不占额外 CPU 与磁盘**。需 Chrome / Edge 110+（或 Safari 18+ / Firefox 130+），并允许 `wasm-unsafe-eval` 与 blob Worker（服务已配置相应 CSP）。若加载失败会自动回退原生播放器。
+- **内置解码**：按需加载自托管的 [movi-player](https://github.com/MrUjjwalG/movi-player)（Apache-2.0，WASM + WebCodecs，对自托管脚本做了移除远程字体与优先 WebCodecs 音频解码的补丁），缓冲窗口设为最小的 2MB（单次 Range 约 1.8MB），支持 MKV / HEVC 10bit / 多音轨切换 / 内嵌与外置字幕（外置字幕以「外置 ·」标识）。浏览器原生支持的音频优先走 WebCodecs，AC3/EAC3/DTS 等由内置 WASM 解码。内嵌 ASS/SSA 在选中时按需加载 [JASSUB](https://github.com/ThaUnknown/jassub)（libass-wasm + OFL 开源思源黑体/宋体）渲染完整样式、颜色、位置与特效，其余字幕仍由播放器内置渲染。服务端仍**不安装 ffmpeg、不转码、不占额外 CPU 与磁盘**。需 Chrome / Edge 110+，并允许 `wasm-unsafe-eval` 与 blob Worker（服务已配置相应 CSP）。若加载失败或超时会自动回退原生播放器。
 
 两种内核无法播放时均提供「下载」按钮作为兜底。
 

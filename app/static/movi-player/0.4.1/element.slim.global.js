@@ -5447,7 +5447,7 @@ var Movi = function(A) {
     }
     async configure(A2, I2) {
       if (this.currentTrack = A2, this.currentExtradata = I2, this.useSoftware = false, this.hasTriedSoftwareFallback = false, this.swFramesProduced = 0, this.swDecoder && (this.swDecoder.close(), this.swDecoder = null), MoviAudioDecoder.needsSoftwareDecoding(A2.codec)) return B.info(NA, `Forcing software decoding for codec: ${A2.codec}`), this.initSoftwareDecoder();
-      if (A2.channels > 2) return B.info(NA, `Forcing software decoding for multi-channel audio: ${A2.channels} channels`), this.initSoftwareDecoder();
+      
       if (!("AudioDecoder" in window)) return B.error(NA, "WebCodecs AudioDecoder not supported"), this.initSoftwareDecoder();
       const g2 = this.mapCodecToWebCodecs(A2.codec);
       if (!g2) return B.warn(NA, `Codec ${A2.codec} not natively supported, trying software.`), this.initSoftwareDecoder();
@@ -5474,7 +5474,7 @@ var Movi = function(A) {
       }
     }
     static needsSoftwareDecoding(A2) {
-      return true;
+      return false;
     }
     handleSoftwareBroken() {
       if (0 === this.swFramesProduced && this.currentTrack && !this._failFast && this.swRevertAttempts < MoviAudioDecoder.MAX_SW_REVERTS) {
@@ -73891,7 +73891,7 @@ Schedule: ${Q2.map((A4) => zi(A4))} pos: ${this.timelinePos}`), t2.length && thi
       requestAnimationFrame(() => {
         if (A2.querySelector("style[data-movi-font]")) return;
         const I3 = document.createElement("style");
-        I3.setAttribute("data-movi-font", ""), I3.textContent = "@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');", A2.appendChild(I3);
+        I3.setAttribute("data-movi-font", ""), I3.textContent = "", A2.appendChild(I3);
       });
       const I2 = document.createElement("style");
       I2.textContent = `

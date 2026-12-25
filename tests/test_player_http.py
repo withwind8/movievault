@@ -375,12 +375,26 @@ def test_builtin_player_static_assets(player_server):
     status, headers, _, body = c.req("GET", "/static/movi-player/0.4.1/element.slim.global.js", auth)
     assert status == 200 and headers["content-type"] == "application/javascript; charset=utf-8"
     assert b"customElements.define" in body
+    assert b"fonts.googleapis.com" not in body, "no external font stylesheet"
+    assert b"static needsSoftwareDecoding(A2) {\n      return false;" in body, "prefer WebCodecs audio"
 
     status, headers, _, body = c.req("GET", "/static/movi-player/0.4.1/movi.wasm", auth)
     assert status == 200 and headers["content-type"] == "application/wasm"
     assert body[:4] == b"\x00asm"
 
+    for name in ("jassub.bundle.js", "worker.bundle.js", "jassub-worker-modern.js", "jassub-worker.js"):
+        status, headers, _, body = c.req("GET", "/static/jassub/2.5.39/" + name, auth)
+        assert status == 200 and headers["content-type"].startswith("application/javascript"), name
+    for name in ("jassub-worker-modern.wasm", "jassub-worker.wasm"):
+        status, headers, _, body = c.req("GET", "/static/jassub/2.5.39/" + name, auth)
+        assert status == 200 and headers["content-type"] == "application/wasm" and body[:4] == b"\x00asm", name
+    for name in ("default.woff2", "noto-sans-sc.woff2", "noto-serif-sc.woff2"):
+        status, headers, _, body = c.req("GET", "/static/jassub/2.5.39/" + name, auth)
+        assert status == 200 and headers["content-type"] == "font/woff2" and body[:4] == b"wOF2", name
+
     for bad in ("/static/movi-player/0.4.1/../server.py",
                 "/static/movi-player/0.4.1/unknown.js",
-                "/static/movi-player/0.4.1/sub/element.slim.global.js"):
+                "/static/movi-player/0.4.1/sub/element.slim.global.js",
+                "/static/jassub/2.5.39/../server.py",
+                "/static/jassub/2.5.39/unknown.wasm"):
         assert c.req("GET", bad, auth)[0] == 404, bad

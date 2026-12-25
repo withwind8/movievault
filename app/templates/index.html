@@ -496,8 +496,12 @@ const playerEngineBtn = $('#playerEngine');
 const playerBuiltin = $('#playerBuiltin');
 const BUILTIN_JS = '/static/movi-player/0.4.1/element.slim.global.js';
 const BUILTIN_WASM = '/static/movi-player/0.4.1/movi.wasm';
+const JASSUB_BASE = '/static/jassub/2.5.39/';
+const BUILTIN_BUFFER_MB = 2; // 最小缓冲窗口，HTTP Range 单次约 1.8MB
 let builtinLoader = null;
+let jassubLoader = null;
 let builtinEl = null;
+let builtinSession = 0;
 let pendingSeek = null;
 const PROGRESS_KEY = 'movievault_progress_v1';
 const PREF_KEY = 'movievault_player_pref_v1';
@@ -941,12 +945,11 @@ function pickSubtitleIndex(m, prefSub){
   const zh = subs.find(s => s.lang === 'zh') || subs[0];
   return String(zh.index);
 }
-function playerEngine(){
-  return playerPref().engine === 'builtin' ? 'builtin' : 'native';
-}
+let currentEngine = 'native'; // 仅本次会话有效，不持久化
+function playerEngine(){ return currentEngine; }
 function updateEngineButton(){
   if(!playerEngineBtn) return;
-  const builtin = playerEngine() === 'builtin';
+  const builtin = currentEngine === 'builtin';
   playerEngineBtn.textContent = builtin ? '内置解码' : '原生';
   playerEngineBtn.title = builtin
     ? '当前：内置解码（支持多音轨 / 内嵌字幕），点击切回原生播放器'
@@ -966,8 +969,146 @@ function loadBuiltinEngine(){
   }).catch(err => { builtinLoader = null; throw err; });
   return builtinLoader;
 }
+function loadJassub(){
+  if(window.JASSUB) return Promise.resolve(window.JASSUB);
+  if(jassubLoader) return jassubLoader;
+  jassubLoader = new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.type = 'module';
+    s.textContent = `import JASSUB from '${JASSUB_BASE}jassub.bundle.js'; window.JASSUB = JASSUB;`;
+    s.onload = () => resolve(window.JASSUB || null);
+    s.onerror = () => reject(new Error('jassub load failed'));
+    document.head.appendChild(s);
+  }).catch(err => { jassubLoader = null; throw err; });
+  return jassubLoader;
+}
+// 通过 movi-player 的 SubtitleRenderer 钩子，把内嵌 ASS/SSA 交给 libass-wasm 渲染
+function createAssRenderer(){
+  let jassub = null, canvas = null, header = '', lines = [], seen = new Set();
+  let delay = 0, destroyed = false, isAss = false, pending = false, lastFlush = 0, flushTimer = null;
+  const decode = data => (data instanceof Uint8Array) ? new TextDecoder('utf-8').decode(data) : String(data || '');
+  const doFlush = () => {
+    flushTimer = null;
+    if(pending || destroyed || !jassub || !jassub.renderer) return;
+    lastFlush = Date.now();
+    pending = true;
+    Promise.resolve(jassub.renderer.setTrack(header + lines.join('\n')))
+      .catch(() => {}).finally(() => { pending = false; });
+  };
+  const flush = () => {
+    if(destroyed || !jassub || !jassub.renderer) return;
+    const wait = 300 - (Date.now() - lastFlush);
+    if(wait <= 0 && !pending) doFlush();
+    else if(!flushTimer) flushTimer = setTimeout(doFlush, Math.max(0, wait));
+  };
+  return {
+    mount(container){
+      canvas = document.createElement('canvas');
+      canvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:6;';
+      container.appendChild(canvas);
+    },
+    async configure(track, extradata, fonts){
+      if(!track || !/^(ass|ssa)$/i.test(String(track.codec || ''))){ isAss = false; return; }
+      isAss = true;
+      header = extradata ? decode(extradata) : '';
+      lines = []; seen = new Set();
+      try{
+        const JASSUB = await loadJassub();
+        if(destroyed || !canvas || !JASSUB) return;
+        const fontsBase = JASSUB_BASE;
+        jassub = new JASSUB({
+          canvas, subContent: '',
+          workerUrl: fontsBase + 'worker.bundle.js',
+          wasmUrl: fontsBase + 'jassub-worker.wasm',
+          modernWasmUrl: fontsBase + 'jassub-worker-modern.wasm',
+          wasmWorkerUrl: fontsBase + 'jassub-worker.js',
+          modernWasmWorkerUrl: fontsBase + 'jassub-worker-modern.js',
+          defaultFont: 'Noto Sans SC',
+          queryFonts: 'local',
+          availableFonts: {
+            'noto sans sc': fontsBase + 'noto-sans-sc.woff2',
+            'microsoft yahei': fontsBase + 'noto-sans-sc.woff2',
+            '微软雅黑': fontsBase + 'noto-sans-sc.woff2',
+            'simhei': fontsBase + 'noto-sans-sc.woff2',
+            '黑体': fontsBase + 'noto-sans-sc.woff2',
+            'noto serif sc': fontsBase + 'noto-serif-sc.woff2',
+            'stkaiti': fontsBase + 'noto-serif-sc.woff2',
+            '华文楷体': fontsBase + 'noto-serif-sc.woff2',
+            'kaiti': fontsBase + 'noto-serif-sc.woff2',
+            '楷体': fontsBase + 'noto-serif-sc.woff2',
+            'simsun': fontsBase + 'noto-serif-sc.woff2',
+            '宋体': fontsBase + 'noto-serif-sc.woff2'
+          },
+          fonts: Array.isArray(fonts) ? fonts : []
+        });
+        await jassub.ready;
+        if(destroyed){ try{ await jassub.destroy(); }catch(e){} jassub = null; return; }
+        jassub.timeOffset = delay;
+        flush();
+      }catch(e){ isAss = false; }
+    },
+    pushPacket(packet){
+      if(!isAss || !packet || !packet.data) return;
+      const txt = decode(packet.data);
+      if(!txt) return;
+      if(!header){
+        const idx = txt.indexOf('[Events]');
+        if(idx >= 0){
+          const rest = txt.slice(idx);
+          const fmt = rest.split(/\r?\n/).find(l => /^Format:/i.test(l))
+            || 'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text';
+          header = txt.slice(0, idx) + '[Events]\n' + fmt + '\n';
+        }else{
+          header = '[Script Info]\nScriptType: v4.00+\nPlayResX: 1920\nPlayResY: 1080\n\n'
+            + '[V4+ Styles]\nFormat: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding\n'
+            + 'Style: Default,Noto Sans SC,36,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,1,2,20,20,20,1\n\n'
+            + '[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n';
+        }
+      }
+      for(const line of txt.split(/\r?\n/)){
+        if(/^(Dialogue|Comment):/i.test(line) && !seen.has(line)){
+          seen.add(line); lines.push(line);
+        }
+      }
+      flush();
+    },
+    render(mediaTime, videoWidth, videoHeight){
+      if(!isAss || !jassub || !videoWidth || !videoHeight) return;
+      try{ jassub.manualRender({expectedDisplayTime: performance.now(), width: videoWidth, height: videoHeight, mediaTime}); }catch(e){}
+    },
+    setDelay(seconds){ delay = seconds; if(jassub) jassub.timeOffset = seconds; },
+    clear(){
+      lines = []; seen = new Set();
+      if(jassub && jassub.renderer) Promise.resolve(jassub.renderer.setTrack('')).catch(()=>{});
+    },
+    destroy(){
+      destroyed = true;
+      if(flushTimer){ clearTimeout(flushTimer); flushTimer = null; }
+      const inst = jassub; jassub = null;
+      if(inst) Promise.resolve(inst.destroy()).catch(()=>{});
+    }
+  };
+}
+// 仅内嵌 ASS/SSA 走 JASSUB；SRT/PGS/外置字幕交回播放器内置渲染
+function syncAssRenderer(el){
+  if(!el || !el.player) return;
+  const active = el.player.trackManager ? el.player.trackManager.getActiveSubtitleTrack() : null;
+  const external = el.player._activeSubtitleLang || '';
+  const isAss = !external && active && /^(ass|ssa)$/i.test(String(active.codec || ''));
+  if(isAss){
+    if(!el._mvAssRenderer) el.setSubtitleRenderer(createAssRenderer());
+  }else if(el._mvAssRenderer){
+    const old = el._mvAssRenderer;
+    el._mvAssRenderer = null;
+    el.setSubtitleRenderer(null);
+    old.destroy();
+  }
+}
 function unmountBuiltin(){
+  builtinSession++;
   if(builtinEl){
+    if(builtinEl._mvLoadTimer) clearTimeout(builtinEl._mvLoadTimer);
+    if(builtinEl._mvAssRenderer){ try{ builtinEl._mvAssRenderer.destroy(); }catch(e){} builtinEl._mvAssRenderer = null; }
     try{ builtinEl.pause(); }catch(e){}
     try{ if(builtinEl.destroy) builtinEl.destroy(); }catch(e){}
     if(builtinEl.parentNode) builtinEl.parentNode.removeChild(builtinEl);
@@ -996,6 +1137,7 @@ function mountNativePlayer(m, startAt, autoplay){
   playerSub.innerHTML = '<option value="off">字幕：关</option>' + subs.map(s =>
     `<option value="${s.index}">字幕：${esc(s.label)}</option>`).join('');
   playerSub.disabled = subs.length === 0;
+  playerSub.title = subs.length ? '选择外置字幕' : '无外置字幕';
   const pref = playerPref();
   const want = pickSubtitleIndex(m, pref.sub);
   playerSub.value = want;
@@ -1013,54 +1155,85 @@ function mountNativePlayer(m, startAt, autoplay){
 }
 async function mountBuiltinPlayer(m, startAt){
   unmountBuiltin();
+  const session = builtinSession;
   try{ playerVideo.pause(); }catch(e){}
   if(playerVideo) playerVideo.hidden = true;
   if(!playerBuiltin){
-    savePlayerPref({ engine:'native' });
+    currentEngine = 'native';
     updateEngineButton();
     mountNativePlayer(m);
     return;
   }
   playerBuiltin.hidden = false;
   playerSub.disabled = true;
+  playerSub.title = '内置解码模式下请使用播放器自带字幕菜单（含内嵌与外置字幕）';
   playerError.hidden = true;
-  showToast('正在加载内置解码器…');
+  playerDownload.href = `/media/${encodeURIComponent(m.subject_id)}?download=1`;
   try{
     const ok = await loadBuiltinEngine();
-    if(!ok || currentMovie !== m || playerEngine() !== 'builtin') return;
+    if(!ok || session !== builtinSession || currentMovie !== m || currentEngine !== 'builtin') return;
     const el = document.createElement('movi-player');
-    el.setAttribute('src', `/media/${encodeURIComponent(m.subject_id)}`);
+    const resumeAt = Math.max(0, Number(startAt) || 0);
     el.setAttribute('wasmurl', BUILTIN_WASM);
+    el.setAttribute('buffersize', String(BUILTIN_BUFFER_MB));
+    el.setAttribute('probesize', '512kb');
+    el.setAttribute('nolinkwarning', '');
     el.setAttribute('controls', '');
     el.setAttribute('preload', 'metadata');
+    el.setAttribute('autoplay', '');
+    if(resumeAt > 1) el.setAttribute('startat', String(resumeAt));
+    // 外置字幕一并交给 movi-player，用「外置」标识；srclang 唯一避免与内嵌轨冲突
+    const subs = m.subtitles || [];
+    const prefSub = String(playerPref().sub || 'off');
+    subs.forEach(s => {
+      const tr = document.createElement('track');
+      tr.setAttribute('kind', 'subtitles');
+      tr.setAttribute('srclang', 'ext-' + s.index);
+      tr.setAttribute('label', '外置 · ' + s.label);
+      tr.setAttribute('data-format', 'vtt');
+      tr.setAttribute('src', `/subtitles/${encodeURIComponent(m.subject_id)}/${s.index}.vtt`);
+      if(prefSub === String(s.index)) tr.setAttribute('default', '');
+      el.appendChild(tr);
+    });
+    el.setAttribute('src', `/media/${encodeURIComponent(m.subject_id)}`);
     builtinEl = el;
+    if(resumeAt > 10) showToast(`将从上次进度 ${fmtTime(resumeAt)} 继续播放`);
     playerBuiltin.appendChild(el);
-    // 移除组件自动注入的 Google Fonts 样式，避免外链请求
-    setTimeout(() => { try{ const st = el.querySelector('style[data-movi-font]'); if(st) st.remove(); }catch(e){} }, 200);
-    if(startAt > 10){
-      const restore = () => {
-        try{ el.currentTime = startAt; showToast(`已从上次进度 ${fmtTime(startAt)} 继续播放`); }catch(e){}
-        el.removeEventListener('loadedmetadata', restore);
-      };
-      el.addEventListener('loadedmetadata', restore);
-    }
-    el.addEventListener('timeupdate', () => {
+    // 加载卡死兜底：20 秒仍未进入可播放状态则切回原生
+    el._mvLoadTimer = setTimeout(() => {
+      if(session !== builtinSession || currentMovie !== m || currentEngine !== 'builtin') return;
+      const st = el.player && el.player.getState ? el.player.getState() : '';
+      if(st === 'loading' || st === 'idle' || st === 'buffering'){
+        showToast('内置解码器加载超时，已切回原生播放器');
+        currentEngine = 'native';
+        updateEngineButton();
+        const t = el.currentTime > 0 ? el.currentTime : resumeAt;
+        unmountBuiltin();
+        mountNativePlayer(m, t, true);
+      }
+    }, 20000);
+    const onReady = () => {
+      if(el._mvLoadTimer){ clearTimeout(el._mvLoadTimer); el._mvLoadTimer = null; }
+      syncAssRenderer(el);
+    };
+    el.addEventListener('loadedmetadata', onReady);
+    el.addEventListener('subtitleTrackChange', () => syncAssRenderer(el));
+    el.addEventListener('timeupdate', e => {
       if(!currentMovie || currentMovie.subject_id !== m.subject_id) return;
       const now = Date.now();
       if(now - lastSaveAt < 5000) return;
       lastSaveAt = now;
-      setProgress(currentMovie.subject_id, el.currentTime);
+      const t = (e && typeof e.detail === 'number') ? e.detail : el.currentTime;
+      setProgress(currentMovie.subject_id, t);
     });
     el.addEventListener('ended', () => { if(currentMovie) clearProgress(currentMovie.subject_id); });
     el.addEventListener('error', () => { if(currentMovie) showPlayerError(); });
-    const p = el.play();
-    if(p && p.catch) p.catch(()=>{});
   }catch(err){
-    if(currentMovie !== m || playerEngine() !== 'builtin') return;
+    if(session !== builtinSession || currentMovie !== m || currentEngine !== 'builtin') return;
     showToast('内置解码器加载失败，已切回原生播放器');
-    savePlayerPref({ engine: 'native' });
+    currentEngine = 'native';
     updateEngineButton();
-    mountNativePlayer(m);
+    mountNativePlayer(m, startAt);
   }
 }
 function openPlayer(sid){
@@ -1076,31 +1249,27 @@ function openPlayer(sid){
   else resetPlayerSize();
   playerError.hidden = true;
   playerError.innerHTML = '';
+  currentEngine = 'native';
   updateEngineButton();
-  if(playerEngine() === 'builtin') mountBuiltinPlayer(m, getProgress(m.subject_id));
-  else mountNativePlayer(m);
+  mountNativePlayer(m);
   playerModal.classList.add('open');
   playerModal.setAttribute('aria-hidden','false');
   document.body.classList.add('modal-open');
   lastSaveAt = 0;
 }
 function switchPlayerEngine(){
-  if(!currentMovie){
-    savePlayerPref({ engine: playerEngine() === 'builtin' ? 'native' : 'builtin' });
-    updateEngineButton();
-    return;
-  }
-  const wasBuiltin = playerEngine() === 'builtin';
+  if(!currentMovie) return;
+  const wasBuiltin = currentEngine === 'builtin';
   const t = wasBuiltin ? (builtinEl ? builtinEl.currentTime : 0) : playerVideo.currentTime;
   const playing = wasBuiltin ? (builtinEl ? !builtinEl.paused : false) : !playerVideo.paused;
-  savePlayerPref({ engine: wasBuiltin ? 'native' : 'builtin' });
+  currentEngine = wasBuiltin ? 'native' : 'builtin';
   updateEngineButton();
   if(t > 10) setProgress(currentMovie.subject_id, t);
   if(wasBuiltin){
     unmountBuiltin();
     mountNativePlayer(currentMovie, t, playing);
   }else{
-    mountBuiltinPlayer(currentMovie, t);
+    mountBuiltinPlayer(currentMovie, (typeof t === 'number' && t > 10) ? t : getProgress(currentMovie.subject_id));
     showToast('已切换内置解码器，支持多音轨与内嵌字幕');
   }
 }

@@ -53,12 +53,32 @@ MAX_SUBTITLE_BYTES = 8 * 1024 * 1024
 STREAM_CHUNK = 64 * 1024
 _SID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _SUB_RE = re.compile(r"^/subtitles/([A-Za-z0-9_-]{1,64})/(\d{1,3})\.vtt$")
-_STATIC_PREFIX = "/static/movi-player/0.4.1/"
-_STATIC_DIR = Path(__file__).resolve().parent / "static" / "movi-player" / "0.4.1"
-_STATIC_TYPES = {
-    "element.slim.global.js": "application/javascript; charset=utf-8",
-    "movi.wasm": "application/wasm",
-    "LICENSE": "text/plain; charset=utf-8",
+_STATIC_ROOT = Path(__file__).resolve().parent / "static"
+_STATIC_ASSETS = {
+    "/static/movi-player/0.4.1/": (
+        "movi-player/0.4.1",
+        {
+            "element.slim.global.js": "application/javascript; charset=utf-8",
+            "movi.wasm": "application/wasm",
+            "LICENSE": "text/plain; charset=utf-8",
+        },
+    ),
+    "/static/jassub/2.5.39/": (
+        "jassub/2.5.39",
+        {
+            "jassub.bundle.js": "application/javascript; charset=utf-8",
+            "worker.bundle.js": "application/javascript; charset=utf-8",
+            "jassub-worker-modern.js": "application/javascript; charset=utf-8",
+            "jassub-worker.js": "application/javascript; charset=utf-8",
+            "jassub-worker-modern.wasm": "application/wasm",
+            "jassub-worker.wasm": "application/wasm",
+            "default.woff2": "font/woff2",
+            "noto-sans-sc.woff2": "font/woff2",
+            "noto-serif-sc.woff2": "font/woff2",
+            "LICENSE-JASSUB": "text/plain; charset=utf-8",
+            "OFL.txt": "text/plain; charset=utf-8",
+        },
+    ),
 }
 
 
@@ -249,7 +269,7 @@ class WebServer:
                            "application/json; charset=utf-8")
             elif path.startswith("/media/"):
                 self._serve_media(h, path, query)
-            elif path.startswith(_STATIC_PREFIX):
+            elif any(path.startswith(p) for p in _STATIC_ASSETS):
                 self._serve_static(h, path)
             elif _SUB_RE.match(path):
                 self._serve_subtitle(h, path)
@@ -367,13 +387,19 @@ class WebServer:
         return None
 
     def _serve_static(self, h: "BaseHTTPRequestHandler", path: str) -> None:
-        """下发内置解码播放器所需的同源静态资源（白名单，防路径穿越）。"""
-        name = path[len(_STATIC_PREFIX):]
-        ctype = _STATIC_TYPES.get(name)
+        """下发内置解码播放器及 ASS 渲染器所需的同源静态资源（白名单，防路径穿越）。"""
+        for prefix, (subdir, types) in _STATIC_ASSETS.items():
+            if path.startswith(prefix):
+                name = path[len(prefix):]
+                ctype = types.get(name)
+                fp = _STATIC_ROOT / subdir / name
+                break
+        else:
+            self._not_found(h)
+            return
         if not ctype or "/" in name or "\\" in name:
             self._not_found(h)
             return
-        fp = _STATIC_DIR / name
         if not fp.is_file():
             self._not_found(h)
             return
