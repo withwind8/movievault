@@ -23,7 +23,7 @@ MOVIES = [
         "summary": "", "cover": "/posters/42.webp", "url": "https://movie.douban.com/subject/42/",
         "query_cn": "测试影片", "query_en": "", "local": True, "watched": True,
         "my_rating": 4, "my_date": "2024-01-02", "comment": "", "files": ["movie.mp4"],
-        "folder": "", "folders": [""], "file_mtime": 1700000000, "playable": True,
+        "folder": "", "folders": [""], "file_mtime": 1700000000, "file_size": 2000, "playable": True,
         "subtitles": [
             {"index": 0, "label": "中文", "lang": "zh"},
             {"index": 1, "label": "English", "lang": "en"},
@@ -311,6 +311,8 @@ assert(__els['#syncWrap'].classList.contains('open'), 'sync menu opens');
   assert(mv.getAttribute('wasmurl') === '/static/movi-player/0.4.1/movi.wasm', 'builtin wasm url set');
   assert(mv.getAttribute('buffersize') === '2', 'minimal buffer window');
   assert(mv.getAttribute('probesize') === '512kb', 'small probe window');
+  assert(mv.getAttribute('filesize') === '2000', 'known file size avoids HEAD probe');
+  assert(video.getAttribute('src') === null, 'native video connection released before builtin mount');
   assert(mv.getAttribute('startat') === '120', 'resume position passed via startat');
   const tracks = mv.children.filter(c => c.tagName === 'TRACK');
   assert(tracks.length === 2, 'external subtitles passed to builtin player');

@@ -60,6 +60,11 @@ class Renderer:
                 if video_path is not None:
                     break
             m["playable"] = video_path is not None
+            # 精确文件大小直接交给前端内置解码器，避免加载时发 HEAD 探测（易被浏览器磁盘缓存锁阻塞）
+            try:
+                m["file_size"] = video_path.stat().st_size if video_path is not None else 0
+            except OSError:
+                m["file_size"] = 0
             m["subtitles"] = list_subtitles(video_path, dir_cache) if video_path else []
         # 默认按评分、年份排序
         rows.sort(key=lambda m: (-(m.get("rating") or 0), -(m.get("year") or 0), m.get("title") or ""))

@@ -148,6 +148,7 @@ def test_endpoints_require_login_then_succeed(player_server):
     movies = json.loads(body)
     m = next(x for x in movies if x["subject_id"] == "42")
     assert m["playable"] is True
+    assert m["file_size"] == 2000  # 精确大小供内置解码器跳过 HEAD 探测
     assert [s["label"] for s in m["subtitles"]] == ["中文", "English"]
     assert all("path" not in s for s in m["subtitles"])  # 不泄露服务器路径
 
@@ -267,6 +268,26 @@ def test_media_stream_range_head_and_download(player_server):
     assert status == 200 and body == video
     assert headers["content-disposition"].startswith("attachment;")
 
+    # HTTP/1.1 长连接复用：同一 TCP 连接连续发 HEAD / Range / 字幕，无需重复握手
+    conn = http.client.HTTPConnection("127.0.0.1", c.port, timeout=10)
+    try:
+        for method, path, extra in (
+            ("HEAD", "/media/42", {}),
+            ("GET", "/media/42", {"Range": "bytes=0-99"}),
+            ("GET", "/subtitles/42/0.vtt", {}),
+        ):
+            conn.request(method, path, headers={**auth, **extra})
+            resp = conn.getresponse()
+            data = resp.read()
+            assert resp.status in (200, 206), path
+            assert resp.getheader("Connection") != "close", path  # HTTP/1.1 默认保活
+            if path == "/media/42" and method == "GET":
+                assert data == video[:100]
+            if path.startswith("/subtitles"):
+                assert data.decode().startswith("WEBVTT")
+    finally:
+        conn.close()
+
 
 def test_media_rejects_unknown_or_unsafe_ids(player_server):
     c, _, _, _ = player_server
@@ -377,6 +398,9 @@ def test_builtin_player_static_assets(player_server):
     assert b"customElements.define" in body
     assert b"fonts.googleapis.com" not in body, "no external font stylesheet"
     assert b"static needsSoftwareDecoding(A2) {\n      return false;" in body, "prefer WebCodecs audio"
+    assert b"if (this.knownSize > 0) return this.knownSize;" in body, "skip HEAD via known size"
+    assert b"let g2 = 0, C2 = false, Q2 = 0, E2 = 0, t2 = A2, s2 = true, n2 = null;" in body, "single open-ended range stream"
+    assert b'Number(this.getAttribute("filesize")) > 0' in body, "filesize attribute wired"
 
     status, headers, _, body = c.req("GET", "/static/movi-player/0.4.1/movi.wasm", auth)
     assert status == 200 and headers["content-type"] == "application/wasm"

@@ -497,7 +497,7 @@ const playerBuiltin = $('#playerBuiltin');
 const BUILTIN_JS = '/static/movi-player/0.4.1/element.slim.global.js';
 const BUILTIN_WASM = '/static/movi-player/0.4.1/movi.wasm';
 const JASSUB_BASE = '/static/jassub/2.5.39/';
-const BUILTIN_BUFFER_MB = 2; // 最小缓冲窗口，HTTP Range 单次约 1.8MB
+const BUILTIN_BUFFER_MB = 2; // 最小滑动缓冲窗口，单条 open-ended Range 长连接持续流式读取
 let builtinLoader = null;
 let jassubLoader = null;
 let builtinEl = null;
@@ -1157,6 +1157,12 @@ async function mountBuiltinPlayer(m, startAt){
   unmountBuiltin();
   const session = builtinSession;
   try{ playerVideo.pause(); }catch(e){}
+  // 释放原生播放器的长连接与磁盘缓存条目，避免内置解码器 HEAD/Range 被同一 URL 的缓存锁阻塞
+  if(playerVideo && playerVideo.getAttribute('src')){
+    while(playerVideo.firstChild) playerVideo.removeChild(playerVideo.firstChild);
+    playerVideo.removeAttribute('src');
+    try{ playerVideo.load(); }catch(e){}
+  }
   if(playerVideo) playerVideo.hidden = true;
   if(!playerBuiltin){
     currentEngine = 'native';
@@ -1177,6 +1183,8 @@ async function mountBuiltinPlayer(m, startAt){
     el.setAttribute('wasmurl', BUILTIN_WASM);
     el.setAttribute('buffersize', String(BUILTIN_BUFFER_MB));
     el.setAttribute('probesize', '512kb');
+    // 页面已知精确文件大小，内置解码器据此完全跳过 HEAD 探测
+    if(m.file_size > 0) el.setAttribute('filesize', String(m.file_size));
     el.setAttribute('nolinkwarning', '');
     el.setAttribute('controls', '');
     el.setAttribute('preload', 'metadata');

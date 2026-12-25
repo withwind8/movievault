@@ -2603,6 +2603,10 @@ var Movi = function(A) {
     url;
     headers;
     size = -1;
+    knownSize = 0;
+    setKnownSize(A2) {
+      A2 > 0 && (this.knownSize = A2);
+    }
     position = 0;
     _contentDispositionFilename = null;
     headBuffer = null;
@@ -2756,10 +2760,13 @@ var Movi = function(A) {
       this.useSharedBuffer && this.headerView && Atomics.store(this.headerView, 3, 0);
     }
     async resolveSize() {
+      if (this.knownSize > 0) return this.knownSize;
+      const A0 = await this.resolveSizeViaRange();
+      if (null !== A0) return A0;
       let A2 = new Error("Content-Length missing");
       for (let I2 = 0; I2 < 4; I2++) {
         try {
-          const I3 = await fetch(this.url, { method: "HEAD", headers: await this.buildRequestHeaders(), signal: this.lifetimeAbort.signal });
+          const I3 = await fetch(this.url, { method: "HEAD", cache: "no-store", headers: await this.buildRequestHeaders(), signal: this.lifetimeAbort.signal });
           if (I3.ok) {
             this.setFilenameFromDisposition(I3.headers.get("Content-Disposition")), this.noteContentType(I3.headers.get("Content-Type"));
             const g2 = I3.headers.get("Content-Length");
@@ -2797,7 +2804,7 @@ var Movi = function(A) {
     async resolveSizeViaRange() {
       let A2;
       try {
-        A2 = await fetch(this.url, { method: "GET", headers: await this.buildRequestHeaders({ offset: 0, length: 1 }), signal: this.lifetimeAbort.signal });
+        A2 = await fetch(this.url, { method: "GET", cache: "no-store", headers: await this.buildRequestHeaders({ offset: 0, length: 1 }), signal: this.lifetimeAbort.signal });
       } catch {
         return null;
       }
@@ -2815,7 +2822,7 @@ var Movi = function(A) {
     async resolveSizeViaPlainGet() {
       let A2;
       try {
-        A2 = await fetch(this.url, { method: "GET", headers: await this.buildRequestHeaders(), signal: this.lifetimeAbort.signal });
+        A2 = await fetch(this.url, { method: "GET", cache: "no-store", headers: await this.buildRequestHeaders(), signal: this.lifetimeAbort.signal });
       } catch {
         return null;
       }
@@ -2861,7 +2868,7 @@ var Movi = function(A) {
     async getSize() {
       if (this.size >= 0) return this.size;
       try {
-        this.size = await this.resolveSize(), B.debug(BA, `File size: ${this.size} bytes`);
+        this.size = this.knownSize > 0 ? this.knownSize : await this.resolveSize(), B.debug(BA, `File size: ${this.size} bytes`);
         const A2 = 1024 * this.maxBufferSizeMB * 1024, I2 = this.size <= A2, g2 = I2 ? this.size : Math.floor(0.08 * this.size);
         return this.resizeBuffer(g2), B.info(BA, `Buffer: ${(this.bufferSize / 1024 / 1024).toFixed(1)}MB ${I2 ? "(full file cache)" : "(8% sliding window)"} for ${(this.size / 1024 / 1024).toFixed(1)}MB file`), this.size;
       } catch (A2) {
@@ -2942,7 +2949,7 @@ var Movi = function(A) {
     }
     async readStreamBackground(A2) {
       const I2 = this.streamGeneration;
-      let g2 = 0, C2 = false, Q2 = 0, E2 = 0, t2 = A2, s2 = false, n2 = null;
+      let g2 = 0, C2 = false, Q2 = 0, E2 = 0, t2 = A2, s2 = true, n2 = null;
       const h2 = () => {
         if (!n2) return;
         const A3 = n2;
@@ -3390,7 +3397,7 @@ var Movi = function(A) {
       if (!t2 && this.atomicIsStreaming() && (!this.seekHinted || this._probing || this.readIsSeekSearch(A2)) && I2 <= 15728640 && (this._probing || this.readIsSeekSearch(A2) || this.consecutiveOneOffFetches < this.MAX_ONEOFF_BEFORE_RESTART)) {
         B.info(BA, `Read: one-off range fetch for offset=${A2}, length=${I2} (outside stream window, main stream continues)`);
         try {
-          const g3 = (this.size > 0 ? Math.min(A2 + I2 - 1, this.size - 1) : A2 + I2 - 1) - A2 + 1, C3 = await fetch(this.url, { headers: await this.buildRequestHeaders({ offset: A2, length: g3 }), signal: this.lifetimeAbort.signal });
+          const g3 = (this.size > 0 ? Math.min(A2 + I2 - 1, this.size - 1) : A2 + I2 - 1) - A2 + 1, C3 = await fetch(this.url, { headers: await this.buildRequestHeaders({ offset: A2, length: g3 }), cache: "no-store", signal: this.lifetimeAbort.signal });
           if (206 === C3.status || C3.ok) {
             const I3 = C3.headers.get("content-length");
             if (I3 && parseInt(I3, 10) > 1.5 * g3) throw new Error(`Server ignored Range (Content-Length ${I3} for a ${g3}-byte request)`);
@@ -65331,6 +65338,7 @@ Schedule: ${Q2.map((A4) => zi(A4))} pos: ${this.timelinePos}`), t2.length && thi
         const I2 = cA(A2.url);
         if (I2) return await I2({ url: A2.url, headers: A2.headers });
         const g2 = this.config.cache?.maxSizeMB, C2 = new HttpSource(A2.url, A2.headers, g2);
+        A2.knownSize > 0 && C2.setKnownSize(A2.knownSize);
         return C2.setOnLinearMode(() => this.emit("linearmode", void 0)), C2;
       }
       throw new Error("Invalid source configuration");
@@ -84449,7 +84457,7 @@ Schedule: ${Q2.map((A4) => zi(A4))} pos: ${this.timelinePos}`), t2.length && thi
           if ("string" != typeof this._src) throw new Error("Invalid source type");
           this._src.startsWith("http://") || this._src.startsWith("https://") || this._src.startsWith("blob:") || this._src.startsWith("data:"), g2 = { type: "url", url: this._src };
         }
-        this._headers && g2 && "url" === g2.type && (g2.headers = this._headers), this._thumb = this.hasAttribute("thumb"), this._thumbPrecise = MoviElement.wantsPrecisePreviews(this.getAttribute("thumb")), "object" == typeof this._storyboard && null !== this._storyboard || (this._storyboard = MoviElement.thumbnailTrackSrc(this));
+        this._headers && g2 && "url" === g2.type && (g2.headers = this._headers), g2 && "url" === g2.type && Number(this.getAttribute("filesize")) > 0 && (g2.knownSize = Number(this.getAttribute("filesize"))), this._thumb = this.hasAttribute("thumb"), this._thumbPrecise = MoviElement.wantsPrecisePreviews(this.getAttribute("thumb")), "object" == typeof this._storyboard && null !== this._storyboard || (this._storyboard = MoviElement.thumbnailTrackSrc(this));
         const C2 = { source: g2, decoder: this._sw, cache: { type: "lru", maxSizeMB: 520 }, enablePreviews: (this._thumb || !!this._storyboard) && !this._audioOnly, ...this._fps > 0 && { frameRate: this._fps }, ...this._headers && { headers: this._headers }, ...this._audioOnly && { audioOnly: true }, ...this._sourceAdapter && { sourceAdapter: this._sourceAdapter } };
         this._audioTracks.length > 0 ? C2.audioTracks = this._audioTracks.map((A3) => ({ url: A3.src, type: A3.type, lang: A3.lang, label: A3.label })) : this._audioSrc && (C2.audioSource = { type: "url", url: this._audioSrc }), this._subtitleTracks.length > 0 && (C2.subtitleTracks = this._subtitleTracks.map((A3) => ({ url: A3.src, lang: A3.lang, label: A3.label, format: A3.format })));
         const Q2 = this.getAttribute("licenseurl") || "", E2 = this.hasAttribute("drm") || Q2.length > 0, t2 = "string" == typeof this._src && (this._src.toLowerCase().includes(".m3u8") || this._src.toLowerCase().includes(".mpd") || this._src.toLowerCase().includes(".ism"));

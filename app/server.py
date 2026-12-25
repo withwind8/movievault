@@ -139,6 +139,9 @@ class WebServer:
 
         class Handler(BaseHTTPRequestHandler):
             server_version = "MovieVault/1.0"
+            # 复用 TCP 连接：字幕/静态/API 与 seek 后的新 Range 不必每次重新握手
+            protocol_version = "HTTP/1.1"
+            timeout = 20  # 空闲保活连接 20 秒后由服务端关闭，避免线程长期占用
 
             def log_message(self, fmt: str, *args: Any) -> None:
                 # 简化日志，避免每个静态请求刷屏

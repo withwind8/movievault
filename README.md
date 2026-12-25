@@ -114,7 +114,7 @@ docker run -d --name movievault --restart unless-stopped \
 **播放器说明**：每次打开影片默认「原生」，可在标题栏点「原生 / 内置解码」临时切换内核（**不记忆内核偏好**，切换时保留当前播放进度与续播位置）：
 
 - **原生**：直接把影片流交给浏览器 `<video>`，最省电；能否解码取决于浏览器内置解码器（MP4/H.264、WebM 等通常可播；MKV/HEVC/AC3 等可能无声或无法播放）。外挂字幕仅识别与影片**同目录、同主体名**的文件（如 `电影.mp4` 对应 `电影.srt`、`电影.zh.srt`、`电影.en.ass`），不会读取子目录。
-- **内置解码**：按需加载自托管的 [movi-player](https://github.com/MrUjjwalG/movi-player)（Apache-2.0，WASM + WebCodecs，对自托管脚本做了移除远程字体与优先 WebCodecs 音频解码的补丁），缓冲窗口设为最小的 2MB（单次 Range 约 1.8MB），支持 MKV / HEVC 10bit / 多音轨切换 / 内嵌与外置字幕（外置字幕以「外置 ·」标识）。浏览器原生支持的音频优先走 WebCodecs，AC3/EAC3/DTS 等由内置 WASM 解码。内嵌 ASS/SSA 在选中时按需加载 [JASSUB](https://github.com/ThaUnknown/jassub)（libass-wasm + OFL 开源思源黑体/宋体）渲染完整样式、颜色、位置与特效，其余字幕仍由播放器内置渲染。服务端仍**不安装 ffmpeg、不转码、不占额外 CPU 与磁盘**。需 Chrome / Edge 110+，并允许 `wasm-unsafe-eval` 与 blob Worker（服务已配置相应 CSP）。若加载失败或超时会自动回退原生播放器。
+- **内置解码**：按需加载自托管的 [movi-player](https://github.com/MrUjjwalG/movi-player)（Apache-2.0，WASM + WebCodecs，对自托管脚本做了移除远程字体、优先 WebCodecs 音频解码、复用已知文件大小跳过 HEAD 探测、单条 open-ended Range 长连接流式拉取等补丁），缓冲窗口设为最小的 2MB 滑动窗口，支持 MKV / HEVC 10bit / 多音轨切换 / 内嵌与外置字幕（外置字幕以「外置 ·」标识）。浏览器原生支持的音频优先走 WebCodecs，AC3/EAC3/DTS 等由内置 WASM 解码。内嵌 ASS/SSA 在选中时按需加载 [JASSUB](https://github.com/ThaUnknown/jassub)（libass-wasm + OFL 开源思源黑体/宋体）渲染完整样式、颜色、位置与特效，其余字幕仍由播放器内置渲染。服务端仍**不安装 ffmpeg、不转码、不占额外 CPU 与磁盘**。需 Chrome / Edge 110+，并允许 `wasm-unsafe-eval` 与 blob Worker（服务已配置相应 CSP）。若加载失败或超时会自动回退原生播放器。
 
 两种内核无法播放时均提供「下载」按钮作为兜底。
 
