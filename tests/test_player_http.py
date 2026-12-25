@@ -1,6 +1,7 @@
 """播放器与访问鉴权的 HTTP 端到端测试（真实标准库服务 + 真实模板）。"""
 from __future__ import annotations
 
+import gzip
 import http.client
 import json
 import threading
@@ -445,3 +446,66 @@ def test_media_write_timeout_is_silent(player_server, monkeypatch, tmp_path):
 
     server._serve_file(FakeHandler(), fp)
     assert messages == []
+
+
+def test_gzip_and_etag_304(player_server):
+    """主页面/API/字幕支持 gzip 与 ETag 条件请求，未变化重载只返回 304。"""
+    c, _, cfg, _ = player_server
+    _, _, cookie = c.login("pw")
+    auth = {"Cookie": cookie, "Accept-Encoding": "gzip"}
+
+    status, headers, _, body = c.req("GET", "/", auth)
+    assert status == 200 and headers.get("content-encoding") == "gzip"
+    assert "Accept-Encoding" in headers.get("vary", "")
+    assert headers.get("etag") and headers.get("cache-control") == "private, no-cache"
+    assert "测试片库" in gzip.decompress(body).decode("utf-8")
+    # 未变化再次访问：304 + 空响应体（替代原先每次重下 1.5MB）
+    status, headers, _, body = c.req("GET", "/", {**auth, "If-None-Match": headers["etag"]})
+    assert status == 304 and body == b""
+
+    # 小响应不必 gzip（阈值以下压缩无收益），但同样支持 ETag/304
+    status, headers, _, body = c.req("GET", "/api/movies", auth)
+    assert status == 200 and headers.get("etag")
+    if headers.get("content-encoding") == "gzip":
+        body = gzip.decompress(body)
+    assert isinstance(json.loads(body), list)
+    status, _, _, body = c.req("GET", "/api/movies", {**auth, "If-None-Match": headers["etag"]})
+    assert status == 304 and body == b""
+
+    status, headers, _, body = c.req("GET", "/subtitles/42/0.vtt", auth)
+    assert status == 200 and headers.get("etag")
+    if headers.get("content-encoding") == "gzip":
+        body = gzip.decompress(body)
+    assert "你好" in body.decode("utf-8")
+    status, _, _, body = c.req("GET", "/subtitles/42/0.vtt", {**auth, "If-None-Match": headers["etag"]})
+    assert status == 304 and body == b""
+
+
+def test_versioned_poster_immutable_and_static_etag(player_server):
+    """版本化海报可永久缓存；海报更新后 URL 变化即失效；静态资源带 ETag。"""
+    c, _, cfg, _ = player_server
+    _, _, cookie = c.login("pw")
+    auth = {"Cookie": cookie}
+    poster = Path(cfg.section("storage")["poster_dir"]) / "42.webp"
+    ver = str(poster.stat().st_mtime_ns)
+
+    status, headers, _, body = c.req("GET", f"/posters/42.webp?v={ver}", auth)
+    assert status == 200 and body == FAKE_POSTER
+    assert headers["cache-control"] == "private, max-age=31536000, immutable"
+    assert headers.get("etag")
+    status, _, _, body = c.req("GET", f"/posters/42.webp?v={ver}",
+                               {**auth, "If-None-Match": headers["etag"]})
+    assert status == 304 and body == b""
+    # 无版本 / 旧版本 URL 仍安全可访问，但不做 immutable 长缓存
+    status, headers, _, _ = c.req("GET", "/posters/42.webp", auth)
+    assert status == 200 and headers["cache-control"] == "private, no-cache"
+    status, headers, _, _ = c.req("GET", "/posters/42.webp?v=outdated", auth)
+    assert status == 200 and headers["cache-control"] == "private, no-cache"
+
+    status, headers, _, body = c.req("GET", "/static/movi-player/0.4.1/LICENSE",
+                                     {**auth, "Accept-Encoding": "gzip"})
+    assert status == 200 and headers.get("content-encoding") == "gzip"
+    assert headers.get("etag") and "max-age=604800" in headers["cache-control"]
+    status, _, _, body = c.req("GET", "/static/movi-player/0.4.1/LICENSE",
+                               {**auth, "Accept-Encoding": "gzip", "If-None-Match": headers["etag"]})
+    assert status == 304 and body == b""

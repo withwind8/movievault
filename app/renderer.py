@@ -16,6 +16,25 @@ from .config import Config
 from .db import Store
 from .media import list_subtitles, safe_local_path
 
+# 前端真正使用的字段：summary/files/url/folder 等大字段或可推导字段不下发，
+# 空值/False/0 一律省略（前端按默认值处理），大幅缩小主 HTML 体积。
+FRONTEND_FIELDS = (
+    "subject_id", "title", "original_title", "year", "rating", "rating_count",
+    "genres", "countries", "languages", "directors", "actors", "duration",
+    "cover", "query_cn", "query_en", "local", "watched", "my_rating", "my_date",
+    "comment", "folders", "file_mtime", "subtitles", "file_size", "playable",
+)
+
+
+def _slim(movie: Dict[str, Any]) -> Dict[str, Any]:
+    out: Dict[str, Any] = {}
+    for key in FRONTEND_FIELDS:
+        v = movie.get(key)
+        if v is None or v == "" or v == [] or v is False or v == 0:
+            continue
+        out[key] = v
+    return out
+
 
 class Renderer:
     def __init__(self, cfg: Config, store: Store, poster_paths: Dict[str, str]):
@@ -51,10 +70,21 @@ class Renderer:
         storage = self.cfg.section("storage")
         poster_dir = Path(str(storage.get("poster_dir", "") or ""))
         prefix = str(storage.get("poster_url_prefix", "/posters/"))
-        live_posters = (
-            {p.stem: prefix + p.name for p in poster_dir.glob("*.webp") if p.is_file()}
-            if poster_dir.is_dir() else {}
-        )
+        # 海报 URL 带 mtime_ns 版本：文件被重下/替换时 URL 立即变化，
+        # 浏览器可放心对版本化 URL 做 immutable 长缓存而不会滞后。
+        live_posters: Dict[str, str] = {}
+        if poster_dir.is_dir():
+            with os.scandir(poster_dir) as entries:
+                for e in entries:
+                    if not e.name.endswith(".webp") or not e.is_file():
+                        continue
+                    try:
+                        st = e.stat()
+                    except OSError:
+                        continue
+                    if st.st_size <= 0:
+                        continue
+                    live_posters[e.name[:-5]] = f"{prefix}{e.name}?v={st.st_mtime_ns}"
         for m in rows:
             sid = m.get("subject_id", "")
             if sid in live_posters:
@@ -79,12 +109,12 @@ class Renderer:
             m["subtitles"] = list_subtitles(video_path, dir_cache) if video_path else []
         # 默认按评分、年份排序
         rows.sort(key=lambda m: (-(m.get("rating") or 0), -(m.get("year") or 0), m.get("title") or ""))
-        return rows
+        return [_slim(m) for m in rows]
 
     def render(self) -> Path:
         data = self.movies()
         tpl = self.template_path.read_text(encoding="utf-8")
-        payload = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
+        payload = json.dumps(data, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
         out = tpl.replace("__MOVIES_JSON__", payload)
         out = out.replace("__PAGE_TITLE__", html.escape(self.page_title))
         out = out.replace("__PAGE_SUBTITLE__", html.escape(self.page_subtitle))
@@ -95,4 +125,4 @@ class Renderer:
 
     def data_json(self) -> str:
         """供 /api/movies 使用的 JSON 字符串。"""
-        return json.dumps(self.movies(), ensure_ascii=False)
+        return json.dumps(self.movies(), ensure_ascii=False, separators=(",", ":"))

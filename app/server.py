@@ -20,6 +20,8 @@
 """
 from __future__ import annotations
 
+import gzip
+import hashlib
 import hmac
 import html as html_lib
 import json
@@ -28,6 +30,7 @@ import re
 import sys
 import threading
 import time
+from collections import OrderedDict
 from email.utils import formatdate
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -51,6 +54,13 @@ from .sync import SyncEngine
 
 MAX_SUBTITLE_BYTES = 8 * 1024 * 1024
 STREAM_CHUNK = 64 * 1024
+# 文本/脚本/JSON/字幕/WASM 需要 gzip；海报与视频本身已压缩，不重复压缩
+_COMPRESSIBLE_TYPES = frozenset({
+    "text/html", "text/css", "text/plain", "application/json",
+    "application/javascript", "text/javascript", "text/vtt",
+    "image/svg+xml", "application/wasm",
+})
+_GZIP_CACHE_MAX = 12
 _SID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _SUB_RE = re.compile(r"^/subtitles/([A-Za-z0-9_-]{1,64})/(\d{1,3})\.vtt$")
 _STATIC_ROOT = Path(__file__).resolve().parent / "static"
@@ -119,6 +129,8 @@ class WebServer:
         self._notify_lock = threading.Lock()
         self._shutdown_lock = threading.Lock()
         self._httpd: Optional[ThreadingHTTPServer] = None
+        self._gzip_cache: "OrderedDict[bytes, bytes]" = OrderedDict()
+        self._gzip_lock = threading.Lock()
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -147,11 +159,83 @@ class WebServer:
         log_line("web", msg)
 
     # ------------------------------ 响应工具 ------------------------------
+    @staticmethod
+    def _header(h: "BaseHTTPRequestHandler", name: str, default: str = "") -> str:
+        hdrs = getattr(h, "headers", None)
+        if hdrs is None:
+            return default
+        try:
+            return hdrs.get(name, default) or default
+        except (AttributeError, TypeError):
+            return default
+
+    @classmethod
+    def _etag_match(cls, h: "BaseHTTPRequestHandler", etag: str) -> bool:
+        inm = cls._header(h, "If-None-Match")
+        if not inm:
+            return False
+        return inm.strip() == "*" or any(p.strip() == etag for p in inm.split(","))
+
+    @staticmethod
+    def _digest_etag(body: bytes) -> str:
+        return '"' + hashlib.blake2b(body, digest_size=10).hexdigest() + '"'
+
+    @staticmethod
+    def _file_etag(st: os.stat_result) -> str:
+        return f'"{st.st_mtime_ns}-{st.st_size}"'
+
+    def _gzip(self, body: bytes) -> bytes:
+        """压缩结果按内容摘要缓存，避免每次请求重复压缩 1MB 级页面。"""
+        digest = hashlib.blake2b(body, digest_size=12).digest()
+        with self._gzip_lock:
+            hit = self._gzip_cache.get(digest)
+            if hit is not None:
+                self._gzip_cache.move_to_end(digest)
+                return hit
+        out = gzip.compress(body, compresslevel=6)
+        with self._gzip_lock:
+            self._gzip_cache[digest] = out
+            self._gzip_cache.move_to_end(digest)
+            while len(self._gzip_cache) > _GZIP_CACHE_MAX:
+                self._gzip_cache.popitem(last=False)
+        return out
+
+    def _send_304(self, h: "BaseHTTPRequestHandler", extra: Dict[str, str]) -> None:
+        try:
+            h.send_response(304)
+            h.send_header("Cache-Control", extra.get("Cache-Control", "no-cache"))
+            if "ETag" in extra:
+                h.send_header("ETag", extra["ETag"])
+            if "Vary" in extra:
+                h.send_header("Vary", extra["Vary"])
+            for k, v in self._SEC_HEADERS.items():
+                h.send_header(k, v)
+            h.end_headers()
+        except (BrokenPipeError, ConnectionResetError) as exc:
+            raise ClientDisconnected from exc
+
     def _send(self, h: "BaseHTTPRequestHandler", code: int, body: bytes,
               ctype: str = "text/html; charset=utf-8",
-              extra: Optional[Dict[str, str]] = None) -> None:
+              extra: Optional[Dict[str, str]] = None,
+              etag: Optional[str] = None) -> None:
         extra = dict(extra or {})
         cache = extra.pop("Cache-Control", "no-cache")
+        if etag:
+            extra.setdefault("ETag", etag)
+        mime = ctype.split(";", 1)[0].strip().lower()
+        compressible = mime in _COMPRESSIBLE_TYPES
+        vary = extra.get("Vary", "")
+        if compressible and "Accept-Encoding" not in vary:
+            vary = (vary + ", Accept-Encoding").strip(", ")
+        if vary:
+            extra["Vary"] = vary
+        if etag and self._etag_match(h, etag):
+            self._send_304(h, {"Cache-Control": cache, **extra})
+            return
+        if compressible and "gzip" in self._header(h, "Accept-Encoding").lower() \
+                and "Content-Encoding" not in extra and len(body) >= 512:
+            body = self._gzip(body)
+            extra["Content-Encoding"] = "gzip"
         try:
             h.send_response(code)
             h.send_header("Content-Type", ctype)
@@ -209,7 +293,8 @@ class WebServer:
         query = parse_qs(parsed.query)
         try:
             if path == "/api/health":
-                self._json(h, 200, {"ok": True, "running": self.engine.running})
+                self._json(h, 200, {"ok": True, "running": self.engine.running},
+                           {"Cache-Control": "no-store"})
                 return
             if path == "/login":
                 self._send_login(h)
@@ -225,7 +310,12 @@ class WebServer:
                 fp = self.renderer.output_path
                 if not fp.exists():
                     self.renderer.render()
-                self._send(h, 200, fp.read_bytes())
+                body = fp.read_bytes()
+                # 页面与内嵌数据同源：同步重建文件后 ETag 变化，浏览器立即取新版；
+                # 未变化时 304 只需 ~85B，gzip 下首次加载也大幅缩小。
+                self._send(h, 200, body, "text/html; charset=utf-8",
+                           {"Cache-Control": "private, no-cache"},
+                           etag=self._file_etag(fp.stat()))
             elif path.startswith("/posters/"):
                 name = os.path.basename(path)
                 if not name.endswith(".webp") or "/" in name:
@@ -234,26 +324,24 @@ class WebServer:
                 fp = self.poster_dir / name
                 if fp.is_file() and fp.stat().st_size > 0:
                     st = fp.stat()
-                    etag = f'"{st.st_mtime_ns}-{st.st_size}"'
-                    # 海报可能被重下修复，用 ETag 让浏览器每次校验，命中则 304
-                    if h.headers.get("If-None-Match") == etag:
-                        h.send_response(304)
-                        h.send_header("ETag", etag)
-                        h.send_header("Cache-Control", "private, no-cache")
-                        h.end_headers()
-                        return
+                    etag = self._file_etag(st)
+                    ver = (query.get("v", [""])[0] or "")
+                    # 版本化 URL（?v=mtime_ns）可永久缓存；海报重下后 URL 变化即自动失效
+                    cache = ("private, max-age=31536000, immutable"
+                             if ver == str(st.st_mtime_ns) else "private, no-cache")
                     data = fp.read_bytes()
                     ctype = image_mime(data, min_bytes=1)
                     if ctype:
-                        self._send(h, 200, data, ctype,
-                                   {"Cache-Control": "private, no-cache", "ETag": etag})
+                        self._send(h, 200, data, ctype, {"Cache-Control": cache}, etag=etag)
                         return
                 self._not_found(h)
             elif path == "/api/status":
-                self._json(h, 200, self.engine.status())
+                self._json(h, 200, self.engine.status(), {"Cache-Control": "no-store"})
             elif path == "/api/movies":
-                self._send(h, 200, self.renderer.data_json().encode("utf-8"),
-                           "application/json; charset=utf-8")
+                data = self.renderer.data_json().encode("utf-8")
+                self._send(h, 200, data, "application/json; charset=utf-8",
+                           {"Cache-Control": "private, no-cache"},
+                           etag=self._digest_etag(data))
             elif path.startswith("/media/"):
                 self._serve_media(h, path, query)
             elif any(path.startswith(p) for p in _STATIC_ASSETS):
@@ -395,7 +483,9 @@ class WebServer:
         except OSError:
             self._not_found(h)
             return
-        self._send(h, 200, data, ctype, {"Cache-Control": "private, max-age=604800"})
+        self._send(h, 200, data, ctype,
+                   {"Cache-Control": "private, max-age=604800"},
+                   etag=self._file_etag(fp.stat()))
 
     def _serve_media(self, h: "BaseHTTPRequestHandler", path: str,
                      query: Dict[str, list]) -> None:
@@ -492,8 +582,10 @@ class WebServer:
         except OSError:
             self._not_found(h)
             return
-        self._send(h, 200, vtt.encode("utf-8"), "text/vtt; charset=utf-8",
-                   {"Cache-Control": "private, max-age=300"})
+        vtt_bytes = vtt.encode("utf-8")
+        self._send(h, 200, vtt_bytes, "text/vtt; charset=utf-8",
+                   {"Cache-Control": "private, max-age=300"},
+                   etag=self._digest_etag(vtt_bytes))
 
     # ------------------------------ 通知合并 -------------------------------
     def _schedule_notify(self) -> None:

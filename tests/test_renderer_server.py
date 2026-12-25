@@ -52,18 +52,25 @@ def test_render_uses_local_poster_only(cfg, store, template):
     store.upsert_local_file(LocalFile(path="x.mp4", subject_id="9"))
     r = make_renderer(cfg, store, template)
     data = json.loads(r.data_json())
-    assert data[0]["cover"] == ""  # 未下载 -> 不用远程地址（防盗链）
+    assert data[0].get("cover", "") == ""  # 未下载 -> 不用远程地址（防盗链）
+    # 精简数据：不下发无用大字段，也不下发默认空值
+    assert "summary" not in data[0] and "files" not in data[0] and "url" not in data[0]
 
 
 def test_cover_appears_immediately_after_poster_lands(cfg, store, template):
-    """海报在 Renderer 初始化之后落盘时，无需重启即可在数据中看到 cover。"""
+    """海报在 Renderer 初始化之后落盘时，无需重启即可在数据中看到带版本的 cover。"""
+    import os
     store.upsert_movie(Movie(subject_id="99", title="新片"))
     r = Renderer(cfg, store, {})
-    assert r.movies()[0]["cover"] == ""
+    assert r.movies()[0].get("cover", "") == ""
     poster = Path(cfg.section("storage")["poster_dir"]) / "99.webp"
     poster.parent.mkdir(parents=True, exist_ok=True)
     poster.write_bytes(b"RIFF" + b"\x00" * 40 + b"WEBP")
-    assert r.movies()[0]["cover"] == "/posters/99.webp"
+    cover = r.movies()[0]["cover"]
+    assert cover.startswith("/posters/99.webp?v=")
+    # 海报被重下（mtime 变化）后 URL 版本随之变化，浏览器缓存即时失效
+    os.utime(poster, (poster.stat().st_atime, poster.stat().st_mtime + 2))
+    assert r.movies()[0]["cover"] != cover
 
 
 def test_render_marks_playable_subtitles_and_auth_flag(cfg, store, tmp_path, template):
@@ -87,8 +94,8 @@ def test_render_non_playable_when_only_watched(cfg, store, template):
     store.upsert_watched(WatchedRecord(subject_id="8", title="仅记录影片", my_rating=4))
     r = make_renderer(cfg, store, template)
     data = json.loads(r.data_json())
-    assert data[0]["playable"] is False
-    assert data[0]["subtitles"] == []
+    assert data[0].get("playable", False) is False
+    assert data[0].get("subtitles", []) == []
     # 未启用密码时 AUTH_ENABLED 为 0
     html = r.render().read_text(encoding="utf-8")
     assert "const AUTH_ENABLED = 0;" in html

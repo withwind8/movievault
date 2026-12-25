@@ -192,6 +192,14 @@ A：容器内时区由 `TZ`（默认 `Asia/Shanghai`）决定，日志内容的�
 [2026-12-23 13:00:00] [sync] ...
 ```
 
+## 八·五、传输与缓存策略
+
+- **主页面瘦身**：前端数据只下发实际使用的字段并省略空值；文本/JSON/脚本/WASM/字幕响应在客户端支持时启用 gzip（压缩结果按内容缓存，避免重复压缩）。
+- **条件请求**：首页、`/api/movies`、海报、静态资源与字幕均带 ETag，未变化时返回 `304`，避免重复下载。
+- **海报版本化**：海报 URL 形如 `/posters/{sid}.webp?v={mtime_ns}`，版本化 URL 返回 `private, max-age=31536000, immutable`；海报被重下或替换时 URL 版本立即变化，浏览器缓存自动失效，不会滞后。旧的无版本 URL 仍按 `no-cache` + ETag 校验。
+- **海报按需加载**：前端按当前可视列数与卡片行高计算，只加载「可视区域 + 1 行」海报，滚动/缩放窗口时增量补充；不使用浏览器原生 `loading="lazy"`（其预取距离过大，且内联加载回调会触发 Chrome 干预提示）。
+- **反代注意**：若反向代理自行下发 `Permissions-Policy` 等响应头，请移除当前浏览器不识别的旧特性（如 `browsing-topics`、`run-ad-action`、`join-ad-interest-group`、`attribution-reporting`），否则控制台会输出 `Error with Permissions-Policy header: Unrecognized feature` 警告；该头由反代生成，应用本身不设置。反向代理应透传 `Content-Encoding`、`ETag`、`Vary` 与 `Cache-Control`。
+
 ## 九、安全提示（公网暴露前必读）
 
 服务自 2026-12 起支持**访问登录**（`auth.password`）与**安全的媒体流**：

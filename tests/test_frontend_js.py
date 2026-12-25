@@ -99,6 +99,7 @@ class El {
   closest(){ return null; }
   focus(){}
   select(){}
+  getBoundingClientRect(){ return this._rect || { top: 0, bottom: 0 }; }
   load(){ this.loaded = true; }
   play(){ this.playing = true; return Promise.resolve(); }
   pause(){ this.playing = false; }
@@ -131,6 +132,7 @@ const __doc = {
 globalThis.document = __doc;
 globalThis.window = { scrollY: 0, innerWidth: 1200, innerHeight: 800, addEventListener(){} };
 globalThis.requestAnimationFrame = f => { f(); return 0; };
+globalThis.getComputedStyle = () => ({ columnGap: '16px', rowGap: '16px' });
 globalThis.IntersectionObserver = class { constructor(cb){ this.cb = cb; } observe(){} disconnect(){} };
 globalThis.__fetchCalls = [];
 globalThis.fetch = (url, opts) => {
@@ -149,6 +151,22 @@ assert(gridEl.innerHTML.includes('data-play="42"'), 'play button for playable mo
 assert(!gridEl.innerHTML.includes('data-play="43"'), 'no play button for non-local movie');
 assert(__els['#logoutBtn'].hidden === false, 'logout button visible when AUTH_ENABLED=1');
 assert(__els['#resultInfo'].innerHTML.includes('2'), 'result count rendered');
+
+// 海报按需加载：不使用原生 lazy 与内联 onload/onerror，避免预取过远和 Chrome 干预告警
+const sampleCard = cardHTML(MOVIES[0]);
+assert(sampleCard.includes('data-src="/posters/42.webp"'), 'poster uses data-src');
+assert(!sampleCard.includes('loading="lazy"') && !sampleCard.includes('onload=') && !sampleCard.includes('onerror='), 'no lazy/onload/onerror');
+assert(sampleCard.includes('movie.douban.com/subject/42/'), 'douban link derived from sid');
+const fakeCards = Array.from({length: 27}, () => { const c = new El('a'); c.offsetWidth = 200; c.offsetHeight = 400; return c; });
+const origQA = gridEl.querySelectorAll;
+gridEl.querySelectorAll = sel => (sel === '.card' ? fakeCards : []);
+gridEl.clientWidth = 9 * 200 + 8 * 16;
+gridEl.getBoundingClientRect = () => ({ top: 200 });
+assert(visiblePosterRange().end === 27, 'visible 2 rows + 1 buffered row = 3 rows');
+window.innerHeight = 600;
+assert(visiblePosterRange().end === 18, 'visible 1 row + 1 buffered row = 2 rows');
+window.innerHeight = 800;
+gridEl.querySelectorAll = origQA;
 
 // 打开播放器
 openPlayer('42');

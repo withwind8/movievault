@@ -760,21 +760,75 @@ function sortList(list){
     return dir*cmp || (a.title||'').localeCompare(b.title||'','zh');
   });
 }
+function posterLoaded(img){
+  img.classList.add('loaded');
+  const box=img.parentNode;
+  const ph=box && box.querySelector('.ph');
+  if(ph) ph.style.display='none';
+}
 function posterError(el){
   const box=el.parentNode;
   if(el.parentNode) el.remove();
-  if(box && !box.querySelector('.ph')){
-    const ph=document.createElement('div');
-    ph.className='ph'; ph.textContent='暂无海报';
-    box.insertBefore(ph,box.firstChild);
+  if(box){
+    let ph=box.querySelector('.ph');
+    if(!ph){ ph=document.createElement('div'); ph.className='ph'; box.insertBefore(ph,box.firstChild); }
+    ph.textContent='暂无海报'; ph.style.display='';
   }
+}
+/* 按实际可视列数与卡片行高只加载「可视区域 + 1 行」海报。
+   浏览器原生 loading="lazy" 的预取距离过大（常多加载 2 行以上），
+   且内联 onload/onerror 会触发 Chrome 的延迟图片加载干预告警。 */
+let posterScrollScheduled = false;
+function visiblePosterRange(){
+  const cards = grid.querySelectorAll('.card');
+  if(!cards.length || !cards[0]) return null;
+  const cs = getComputedStyle(grid);
+  const gapX = parseFloat(cs.columnGap || cs.gap) || 12;
+  const gapY = parseFloat(cs.rowGap || cs.gap) || 12;
+  const cardW = cards[0].offsetWidth || 200;
+  const cardH = cards[0].offsetHeight || 360;
+  const cols = Math.max(1, Math.round((grid.clientWidth + gapX) / (cardW + gapX)));
+  const rowH = cardH + gapY;
+  const top = grid.getBoundingClientRect().top;
+  const vh = window.innerHeight || 800;
+  const firstRow = Math.max(0, Math.floor((-top) / rowH));
+  const lastVisibleRow = Math.max(0, Math.ceil((vh - top) / rowH) - 1);
+  const endRow = lastVisibleRow + 1; // 仅额外预取 1 行
+  return { cards, start: firstRow * cols, end: Math.min(cards.length, (endRow + 1) * cols) };
+}
+function loadVisiblePosters(){
+  const range = visiblePosterRange();
+  if(!range) return;
+  for(let i=range.start;i<range.end;i++){
+    const img = range.cards[i].querySelector('img[data-src]');
+    if(!img) continue;
+    const src = img.getAttribute('data-src');
+    if(!src) continue;
+    img.removeAttribute('data-src');
+    img.src = src;
+    if(img.complete && img.naturalWidth > 0) posterLoaded(img);
+  }
+}
+function schedulePosters(){
+  if(posterScrollScheduled) return;
+  posterScrollScheduled = true;
+  requestAnimationFrame(()=>{ posterScrollScheduled=false; loadVisiblePosters(); });
+}
+function bindPosters(){
+  grid.addEventListener('load', e => {
+    if(e.target && e.target.tagName === 'IMG') posterLoaded(e.target);
+  }, true);
+  grid.addEventListener('error', e => {
+    if(e.target && e.target.tagName === 'IMG') posterError(e.target);
+  }, true);
+  window.addEventListener('resize', schedulePosters, {passive:true});
 }
 function cardHTML(m){
   const sc=m.rating!=null?m.rating.toFixed(1):'暂无';
   const cover=esc(m.cover);
   const title=esc(m.title||m.original_title||m.query_cn||'未命名');
-  const poster=m.cover?`<img src="${cover}" alt="${title}" loading="lazy" onload="this.classList.add('loaded')" onerror="posterError(this)">`:'';
-  const ph=m.cover?'':'<div class="ph">暂无海报</div>';
+  const poster=cover?`<img data-src="${cover}" decoding="async" alt="${title}">`:'';
+  const ph='<div class="ph">暂无海报</div>';
   const badges=m.local?'<span class="badge local">本地</span>':'';
   const genres=(m.genres||[]).slice(0,3).map(g=>`<span class="tag">${esc(g)}</span>`).join('');
   const country=(m.countries||[])[0]||'';
@@ -789,7 +843,8 @@ function cardHTML(m){
   const mineBox=m.watched?`<div class="mine-box"><span class="mine-tag">✓ 已看</span>${myStars}${myDate}</div>`:'';
   const myComment=(m.watched && m.comment)?`<div class="mine-comment" title="${esc(m.comment)}">“${esc(m.comment)}”</div>`:'';
   const tip=`${title}${m.watched?' · 已看'+(m.my_date?' '+m.my_date:''):''}${m.local?' · 本地可看':''}`;
-  const link=m.url?`href="${esc(m.url)}" target="_blank" rel="noopener"`:'';
+  const doubanUrl = m.url || (m.subject_id ? `https://movie.douban.com/subject/${encodeURIComponent(m.subject_id)}/` : '');
+  const link = doubanUrl ? `href="${esc(doubanUrl)}" target="_blank" rel="noopener"` : '';
   const playBar=m.playable?`<div class="play-bar"><span class="play-btn" role="button" tabindex="0" data-play="${esc(m.subject_id)}" aria-label="播放 ${title}">▶ 播放</span></div>`:'';
   return `<a class="card" ${link} title="${esc(tip)}">
     <div class="poster">${poster}${ph}<div class="badges">${badges}</div><div class="score ${m.rating==null?'no':''}" style="color:${scoreColor(m.rating)}">${sc}</div>${playBar}</div>
@@ -821,6 +876,7 @@ function render(reset=true){
   $('#resultInfo').innerHTML=`找到 <b>${list.length}</b> 部影片`;
   const slice=list.slice(0,state.shown);
   grid.innerHTML=slice.length?slice.map(cardHTML).join(''):`<div class="empty"><div class="big">🎞️</div><div>没有符合条件的影片，试试调整筛选条件</div></div>`;
+  loadVisiblePosters();
   $('#moreBtn').style.display=list.length>state.shown?'inline-block':'none';
   const anyFilter=state.q||FILTERS.some(filterActive);
   $('#clearChip').classList.toggle('show',!!anyFilter);
@@ -1367,6 +1423,7 @@ function bind(){
       ticking=false;
       const y=window.scrollY;
       const dy=y-lastY;
+      loadVisiblePosters();
       if(Math.abs(dy)<6) return;
       const editing=document.activeElement && /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName);
       if(editing){lastY=y;return;}
@@ -1380,7 +1437,7 @@ function bind(){
     });
   },{passive:true});
 }
-initStats(); initMultiMode(); initFilterControls(); bind(); bindLogout(); bindSync(); bindPlayer(); bindResize(); render();
+initStats(); initMultiMode(); initFilterControls(); bind(); bindLogout(); bindSync(); bindPlayer(); bindResize(); bindPosters(); render();
 </script>
 </body>
 </html>
