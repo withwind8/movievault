@@ -27,7 +27,10 @@ _ENV_INTERP = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 # 这些配置键即使环境变量值是纯数字，也必须保留为字符串（ID/令牌/时间等）
 STRING_KEYS = {"user_id", "api_token", "notify_token", "nickname", "status",
                "page_title", "page_subtitle", "cron_at", "sqlite_name", "poster_url_prefix",
-               "password"}
+               "password", "tmdb_api_key"}
+# 手动条目与海报覆盖的 subject_id 格式（与服务端路由白名单一致）
+MANUAL_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+LOG_LEVELS = frozenset({"DEBUG", "INFO", "WARNING", "ERROR"})
 
 
 class ConfigError(RuntimeError):
@@ -291,3 +294,33 @@ def validate(cfg: Config) -> None:
         raise ConfigError("auth.max_failed_attempts 必须 >= 1")
     if float(auth.get("lockout_seconds", 300)) < 0:
         raise ConfigError("auth.lockout_seconds 不能为负数")
+    net_int = cfg.section("network")
+    if int(net_int.get("poster_workers", 4)) < 1:
+        raise ConfigError("network.poster_workers 必须 >= 1")
+    if int(net_int.get("circuit_threshold", 3)) < 1:
+        raise ConfigError("network.circuit_threshold 必须 >= 1")
+    if int(net_int.get("retries", 3)) < 1:
+        raise ConfigError("network.retries 必须 >= 1")
+    logging_cfg = cfg.section("logging")
+    if str(logging_cfg.get("level", "INFO")).upper() not in LOG_LEVELS:
+        raise ConfigError(f"logging.level 非法: {logging_cfg.get('level')!r}")
+    # 手动条目合法性：合成 ID 不得与豆瓣数字 ID 冲突，且不能重复
+    manual = douban.get("manual_entries") or {}
+    seen_ids = set()
+    for key, entry in manual.items():
+        if not isinstance(entry, dict):
+            raise ConfigError(f"douban.manual_entries[{key!r}] 必须是映射")
+        sid = str(entry.get("subject_id") or "")
+        if not MANUAL_ID_RE.fullmatch(sid) or sid.isdigit():
+            raise ConfigError(
+                f"douban.manual_entries[{key!r}].subject_id 非法: {sid!r}"
+                "（须为 1-64 位字母/数字/下划线/连字符，且不能是纯数字豆瓣 ID）"
+            )
+        if sid in seen_ids:
+            raise ConfigError(f"douban.manual_entries 存在重复 subject_id: {sid}")
+        seen_ids.add(sid)
+    for key, value in (douban.get("poster_overrides") or {}).items():
+        if not MANUAL_ID_RE.fullmatch(str(key)):
+            raise ConfigError(f"douban.poster_overrides 键非法: {key!r}")
+        if not str(value or "").strip():
+            raise ConfigError(f"douban.poster_overrides[{key!r}] 不能为空")

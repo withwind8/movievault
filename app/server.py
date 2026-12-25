@@ -37,6 +37,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 from urllib.parse import parse_qs, quote, urlparse
 
+from . import __version__
 from .auth import AuthManager
 from .config import Config
 from .http_client import image_mime
@@ -118,7 +119,8 @@ class WebServer:
         self.auth = AuthManager(cfg)
         self.lib_paths = [str(p) for p in (cfg.section("library").get("paths", []) or [])]
         self.login_template_path = Path(
-            os.environ.get("MOVIEVAULT_LOGIN_TEMPLATE", "app/templates/login.html")
+            os.environ.get("MOVIEVAULT_LOGIN_TEMPLATE")
+            or str(Path(__file__).resolve().parent / "templates" / "login.html")
         )
         notifier = cfg.section("notifier")
         self.notify_path = str(notifier.get("webhook_path", "/api/notify"))
@@ -134,7 +136,7 @@ class WebServer:
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
-            server_version = "MovieVault/1.0"
+            server_version = f"MovieVault/{__version__}"
             # 复用 TCP 连接：字幕/静态/API 与 seek 后的新 Range 不必每次重新握手
             protocol_version = "HTTP/1.1"
             timeout = 20  # 空闲保活连接 20 秒后由服务端关闭，避免线程长期占用
@@ -375,7 +377,14 @@ class WebServer:
     def handle_post(self, h: "BaseHTTPRequestHandler") -> None:
         path = urlparse(h.path).path
         try:
-            length = int(h.headers.get("Content-Length", 0) or 0)
+            try:
+                length = int(h.headers.get("Content-Length", 0) or 0)
+            except ValueError:
+                self._json(h, 400, {"error": "invalid content-length"})
+                return
+            if length < 0:
+                self._json(h, 400, {"error": "invalid content-length"})
+                return
             if length > 65536:
                 self._json(h, 413, {"error": "payload too large"})
                 return
@@ -392,7 +401,8 @@ class WebServer:
                 self._handle_login(h, payload)
             elif path == "/api/logout":
                 self._json(h, 200, {"ok": True},
-                           {"Set-Cookie": self.auth.cookie_header(None)})
+                           {"Set-Cookie": self.auth.cookie_header(None),
+                            "Cache-Control": "no-store"})
             elif path == self.notify_path and self.notify_enabled:
                 if self.notify_token and not hmac.compare_digest(
                     h.headers.get("X-Notify-Token", "") or "", self.notify_token
@@ -406,7 +416,10 @@ class WebServer:
                 if not allowed:
                     self._json(h, 401, {"error": "unauthorized"})
                     return
-                force = bool(payload.get("force", False))
+                force = payload.get("force", False)
+                if not isinstance(force, bool):
+                    self._json(h, 400, {"error": "invalid force"})
+                    return
                 mode = str(payload.get("mode", "all") or "all")
                 if mode not in ("all", "local", "online", "posters"):
                     self._json(h, 400, {"error": "invalid mode"})
@@ -426,25 +439,26 @@ class WebServer:
 
     def _handle_login(self, h: "BaseHTTPRequestHandler", payload: Dict[str, Any]) -> None:
         if not self.auth.enabled:
-            self._json(h, 200, {"ok": True})
+            self._json(h, 200, {"ok": True}, {"Cache-Control": "no-store"})
             return
         ip = self._client_ip(h)
         wait = self.auth.throttle.retry_after(ip)
         if wait > 0:
             self._json(h, 429, {"error": "too_many_attempts", "retry_after": int(wait) + 1},
-                       {"Retry-After": str(int(wait) + 1)})
+                       {"Retry-After": str(int(wait) + 1), "Cache-Control": "no-store"})
             return
         provided = payload.get("password", "")
         if not isinstance(provided, str) or not self.auth.check_password(provided):
             locked = self.auth.throttle.record_failure(ip)
             suffix = f"，锁定 {int(locked)}s" if locked else ""
             log_line("auth", f"登录失败 {ip}{suffix}")
-            self._json(h, 401, {"error": "invalid_password"})
+            self._json(h, 401, {"error": "invalid_password"}, {"Cache-Control": "no-store"})
             return
         self.auth.throttle.record_success(ip)
         token = self.auth.issue_token()
         log_line("auth", f"登录成功 {ip}")
-        self._json(h, 200, {"ok": True}, {"Set-Cookie": self.auth.cookie_header(token)})
+        self._json(h, 200, {"ok": True},
+                   {"Set-Cookie": self.auth.cookie_header(token), "Cache-Control": "no-store"})
 
     # ------------------------------ 媒体与字幕 -----------------------------
     def _resolve_media(self, sid: str) -> Optional[Path]:
@@ -462,7 +476,7 @@ class WebServer:
         return None
 
     def _serve_static(self, h: "BaseHTTPRequestHandler", path: str) -> None:
-        """下发内置解码播放器及 ASS 渲染器所需的同源静态资源（白名单，防路径穿越）。"""
+        """下发内置解码播放器所需的同源静态资源（白名单，防路径穿越）。"""
         for prefix, (subdir, types) in _STATIC_ASSETS.items():
             if path.startswith(prefix):
                 name = path[len(prefix):]

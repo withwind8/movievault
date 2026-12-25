@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import shutil
 import sys
 from pathlib import Path
@@ -21,7 +20,8 @@ from .config import Config, load_config
 from .db import Store
 from .douban_service import DoubanService
 from .http_client import DoubanHTTP
-from .renderer import Renderer
+from .logutil import configure as configure_logging
+from .renderer import LazyRenderer
 from .scanner import diff_files, scan_paths
 from .scheduler import Scheduler
 from .server import WebServer
@@ -37,21 +37,7 @@ def build_app(cfg: Config):
     http = DoubanHTTP(cfg)
     douban = DoubanService(cfg, store, http)
     # 海报路径在渲染时动态取（避免每次同步后重建对象）
-    class LazyRenderer:
-        def __init__(self):
-            self._impl = None
-        def _get(self) -> Renderer:
-            if self._impl is None:
-                self._impl = Renderer(cfg, store, douban.local_poster_paths())
-            return self._impl
-        def render(self):
-            return self._get().render()
-        def data_json(self):
-            return self._get().data_json()
-        @property
-        def output_path(self):
-            return self._get().output_path
-    renderer = LazyRenderer()
+    renderer = LazyRenderer(cfg, store, douban.local_poster_paths())
     engine = SyncEngine(cfg, store, http, douban, renderer)  # type: ignore[arg-type]
     return store, douban, renderer, engine
 
@@ -96,7 +82,7 @@ def cmd_check(cfg: Config) -> int:
 def cmd_render(cfg: Config) -> int:
     store, douban, renderer, _ = build_app(cfg)
     # 刷新海报路径映射
-    renderer._impl = Renderer(cfg, store, douban.local_poster_paths())
+    renderer.refresh(douban.local_poster_paths())
     out = renderer.render()
     print(f"已生成 {out}")
     store.close()
@@ -130,6 +116,7 @@ def main(argv: list[str] | None = None) -> int:
     if cmd == "init-config":
         return cmd_init_config()
     cfg = load_config(args.config)
+    configure_logging(str(cfg.section("logging").get("level", "INFO")))
     return {
         "serve": lambda: cmd_serve(cfg),
         "sync": lambda: cmd_sync(cfg, getattr(args, "force", False)),

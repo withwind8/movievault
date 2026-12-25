@@ -107,3 +107,16 @@ def test_headers_ua_rotation(cfg):
     assert "iPhone" in m["User-Agent"] or "Android" in m["User-Agent"]
     assert "m.douban.com" in m["Referer"]
     assert "movie.douban.com" in d["Referer"]
+
+
+def test_log_redacts_api_key(cfg, monkeypatch, capsys):
+    """日志中不得泄露 TMDB API Key 等凭据。"""
+    http = DoubanHTTP(cfg, sleep=lambda _: None)
+    def fake_urlopen(*a, **k):
+        raise urllib.error.HTTPError("https://api.themoviedb.org/3/search/movie", 403, "Forbidden", {}, None)
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    with pytest.raises(FetchError):
+        http.request_bytes("https://api.themoviedb.org/3/search/movie?api_key=TOPSECRET123&query=A")
+    out = capsys.readouterr().out
+    assert "TOPSECRET123" not in out
+    assert "api_key=***" in out

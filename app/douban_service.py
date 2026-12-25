@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import copy
 import os
 import threading
 import time
@@ -61,8 +62,8 @@ class SyncReport:
     stages: Dict[str, float] = field(default_factory=dict)
 
     def as_dict(self) -> Dict[str, Any]:
-        d = self.__dict__.copy()
-        return d
+        """返回与内部状态隔离的快照，供 API/日志消费。"""
+        return copy.deepcopy(self.__dict__)
 
 
 def top_fingerprint(interests: List[Dict[str, Any]]) -> str:
@@ -214,6 +215,8 @@ class DoubanService:
         for it in cached:
             rec = parse_interest(it)
             if rec:
+                if not self.sync_my_rating:
+                    rec.my_rating, rec.my_date, rec.comment = None, "", ""
                 records[rec.subject_id] = rec
             mov = interest_to_movie(it, sync_my_rating=self.sync_my_rating)
             if mov:
@@ -345,7 +348,7 @@ class DoubanService:
             else:
                 report.errors.append(f"权威ID详情抓取失败: {lf.path} (id={sid})")
             return
-        # 2) 搜索候选 + 年份打分
+        # 3) 搜索候选 + 严格校验与年份打分
         queries = [q for q in (parsed.cn, (parsed.en + " " + str(parsed.year)) if parsed.en and parsed.year else parsed.en) if q]
         best: Optional[Dict[str, Any]] = None
         for q in queries:
@@ -440,8 +443,15 @@ class DoubanService:
         report.ratings_changed = changed
 
     # ---------------------------- 海报 ------------------------------------
+    def _write_poster(self, sid: str, data: bytes) -> None:
+        """原子落盘海报，避免前端读到半写入文件。"""
+        final = self.poster_dir / f"{sid}.webp"
+        tmp = self.poster_dir / f".{sid}.webp.tmp"
+        tmp.write_bytes(data)
+        os.replace(tmp, final)
+
     def _valid_poster_file(self, sid: str) -> bool:
-        """海报文件必须是真实图片；历史误存的 HTML 页面视为缺失，以便重下。"""
+        """海报文件必须是真实图片；误存的 HTML 页面视为缺失，以便重下。"""
         path = self.poster_dir / f"{sid}.webp"
         if not path.is_file() or path.stat().st_size <= 500:
             return False
@@ -484,12 +494,12 @@ class DoubanService:
                      local_only: bool = False) -> None:
         """补齐缺失/损坏海报（断点续传）。
 
-        subject_abstract 已不再返回 cover，本地新增片走详情补取图片地址；
-        历史版本曾把豆瓣照片页链接（movie.douban.com/photos/photo/...）当成
-        图片地址，导致下载到 HTML 而非 WebP，这里一并规范化并覆盖修复。
+        subject_abstract 不返回封面时，从 rexxar 详情、poster_overrides 或可选
+        TMDB 兜底获取图片地址；照片页链接会被规范化为 CDN 图片地址，下载内容
+        按魔数校验，避免把 HTML 误存为海报。
 
         local_only=True 时仅处理本地可播放影片（供「仅同步本地」使用），
-        避免每次本地同步都为历史无海报条目重复发起豆瓣详情请求。
+        避免重复请求与本地无关的豆瓣详情。
         """
         t0 = time.monotonic()
         local_sids = self.store.local_sids()
@@ -517,7 +527,7 @@ class DoubanService:
             try:
                 data = Path(ov).read_bytes()
                 if is_image_bytes(data, min_bytes=1):
-                    (self.poster_dir / f"{mov.subject_id}.webp").write_bytes(data)
+                    self._write_poster(mov.subject_id, data)
                     self.store.set_cover_url(mov.subject_id, prefix + mov.subject_id + ".webp")
                     if isinstance(renderer_posters, dict):
                         renderer_posters[mov.subject_id] = prefix + mov.subject_id + ".webp"
@@ -556,11 +566,12 @@ class DoubanService:
                 bad = self.poster_dir / f"{mov.subject_id}.webp"
                 if bad.is_file() and bad.stat().st_size < 200_000:
                     try:
-                        head = bad.open("rb").read(64)
+                        with bad.open("rb") as f:
+                            head = f.read(64)
+                        if head.lstrip().lower().startswith((b"<!doctype", b"<html")):
+                            url = photo_page_image_url(bad.read_text(encoding="utf-8", errors="ignore"))
                     except OSError:
-                        head = b""
-                    if head.lstrip().lower().startswith((b"<!doctype", b"<html")):
-                        url = photo_page_image_url(bad.read_text(encoding="utf-8", errors="ignore"))
+                        url = ""
             if not url:
                 url = poster_download_url(mov.cover_url)
             if not url:
@@ -602,7 +613,7 @@ class DoubanService:
                     # 少数豆瓣图片没有 .webp 变体，回退请求原始 .jpg（内容仍可被浏览器解码）
                     data = self.http.poster_bytes(url[:-5] + ".jpg")
                 if is_image_bytes(data):
-                    (self.poster_dir / f"{sid}.webp").write_bytes(data)
+                    self._write_poster(sid, data)
                     return sid, url, True, len(data), ""
                 return sid, url, False, 0, "响应非图片（可能限流/重定向）"
             except Exception as exc:  # noqa: BLE001

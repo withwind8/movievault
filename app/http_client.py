@@ -1,6 +1,6 @@
 """带反爬治理的 HTTP 客户端。
 
-把之前散落脚本里"踩坑后手工补丁"的经验固化为统一策略：
+把豆瓣接口的反爬应对经验固化为统一策略：
 
 1. UA 轮换：每类端点使用匹配的 UA + Referer（rexxar 用移动端，abstract/web 用桌面端）。
 2. 随机参数：abstract 等接口加 ``&_=<rand>`` 规避缓存与部分限流判定。
@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import os
 import random
+import re
 import ssl
 import threading
 import time
@@ -49,6 +50,13 @@ DESKTOP_UAS = [
 
 REXXAR_REFERER = "https://m.douban.com/movie/"
 WEB_REFERER = "https://movie.douban.com/"
+# 日志脱敏：避免把 TMDB API Key 等凭据写入容器日志
+_SENSITIVE_QUERY_RE = re.compile(r"([?&](?:api_key|apikey|token|key)=)[^&]+", re.I)
+
+
+def _safe_url(url: str) -> str:
+    """抹去 URL 查询串中的凭据，供日志输出使用。"""
+    return _SENSITIVE_QUERY_RE.sub(r"\1***", str(url))
 
 
 def is_image_bytes(data: Optional[bytes], min_bytes: int = 500) -> bool:
@@ -156,23 +164,23 @@ class DoubanHTTP:
                 last_exc = exc
                 if exc.code in (403, 429):
                     wait = self.backoff * (2 ** attempt) + random.uniform(0, self.jitter)
-                    log_line("net", f"豆瓣限流 HTTP {exc.code}（第 {attempt + 1}/{self.retries} 次）: {url}，退避 {wait:.1f}s")
+                    log_line("net", f"豆瓣限流 HTTP {exc.code}（第 {attempt + 1}/{self.retries} 次）: {_safe_url(url)}，退避 {wait:.1f}s")
                     self._sleep(wait)
                 elif exc.code >= 500:
                     wait = self.backoff * (2 ** attempt)
-                    log_line("net", f"豆瓣服务端 HTTP {exc.code}（第 {attempt + 1}/{self.retries} 次）: {url}，退避 {wait:.1f}s")
+                    log_line("net", f"豆瓣服务端 HTTP {exc.code}（第 {attempt + 1}/{self.retries} 次）: {_safe_url(url)}，退避 {wait:.1f}s")
                     self._sleep(wait)
                 else:
-                    log_line("net", f"豆瓣 HTTP {exc.code}: {url}")
-                    raise FetchError(f"HTTP {exc.code}: {url}") from exc
+                    log_line("net", f"豆瓣 HTTP {exc.code}: {_safe_url(url)}")
+                    raise FetchError(f"HTTP {exc.code}: {_safe_url(url)}") from exc
             except Exception as exc:  # noqa: BLE001 - 超时/DNS/连接重置等
                 last_exc = exc
                 wait = self.backoff * (2 ** attempt) + random.uniform(0, self.jitter)
-                log_line("net", f"豆瓣请求异常（第 {attempt + 1}/{self.retries} 次）: {url} -> {exc!r}，退避 {wait:.1f}s")
+                log_line("net", f"豆瓣请求异常（第 {attempt + 1}/{self.retries} 次）: {_safe_url(url)} -> {exc!r}，退避 {wait:.1f}s")
                 self._sleep(wait)
         if respect_circuit:
             self._empty_streak += 1
-        raise FetchError(f"请求失败({self.retries}次): {url} -> {last_exc!r}")
+        raise FetchError(f"请求失败({self.retries}次): {_safe_url(url)} -> {last_exc!r}")
 
     def get_json(self, url: str, kind: str = "mobile") -> Optional[Any]:
         """请求 JSON。返回 None 表示网络失败（调用方不应落盘）。"""

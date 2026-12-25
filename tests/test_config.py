@@ -103,3 +103,40 @@ def test_validate_rejects_bad_auth_settings(auth):
                 "network": {}, "douban": {"enabled": False}, "auth": auth})
     with pytest.raises(ConfigError):
         validate(c)
+
+
+@pytest.mark.parametrize("manual", [
+    {"k": "not-a-dict"},
+    {"k": {"subject_id": "12345"}},           # 纯数字会与豆瓣 ID 冲突
+    {"k": {"subject_id": "bad/id"}},
+    {"k1": {"subject_id": "manual_a"}, "k2": {"subject_id": "manual_a"}},
+])
+def test_validate_rejects_invalid_manual_entries(manual):
+    c = Config({"server": {"port": 8080}, "scheduler": {"mode": "interval"},
+                "network": {}, "douban": {"enabled": False, "manual_entries": manual}})
+    with pytest.raises(ConfigError):
+        validate(c)
+
+
+def test_validate_accepts_manual_entries_and_poster_overrides():
+    c = Config({"server": {"port": 8080}, "scheduler": {"mode": "interval"},
+                "network": {}, "logging": {"level": "DEBUG"},
+                "douban": {"enabled": False,
+                           "manual_entries": {"大同": {"subject_id": "manual_datong_2015"}},
+                           "poster_overrides": {"1302047": "/data/manual_posters/1302047.jpg"}}})
+    validate(c)
+
+
+@pytest.mark.parametrize("patch", [
+    {"douban": {"poster_overrides": {"bad/id": "/x.jpg"}}},
+    {"douban": {"poster_overrides": {"1302047": ""}}},
+    {"network": {"poster_workers": 0}},
+    {"network": {"circuit_threshold": 0}},
+    {"network": {"retries": 0}},
+    {"logging": {"level": "TRACE"}},
+])
+def test_validate_rejects_invalid_network_override_and_logging(patch):
+    c = Config({"server": {"port": 8080}, "scheduler": {"mode": "interval"},
+                "network": {}, "douban": {"enabled": False}, **patch})
+    with pytest.raises(ConfigError):
+        validate(c)

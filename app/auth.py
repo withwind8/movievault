@@ -20,6 +20,8 @@ from .config import Config
 
 COOKIE_NAME = "mv_session"
 _TOKEN_VERSION = "v1"
+# 限速表内存上限：防止大量随机来源 IP 造成无界增长
+_MAX_THROTTLE_ENTRIES = 4096
 
 
 def _sign(key: bytes, message: str) -> str:
@@ -35,33 +37,44 @@ class LoginThrottle:
         self.lockout_seconds = max(0.0, float(lockout_seconds))
         self._clock = clock
         self._lock = threading.Lock()
-        # ip -> (连续失败次数, 锁定截止时间戳)
-        self._failures: Dict[str, Tuple[int, float]] = {}
+        # ip -> (连续失败次数, 记录过期/锁定截止时间戳, 是否处于锁定期)
+        self._failures: Dict[str, Tuple[int, float, bool]] = {}
+
+    def _prune(self, now: float) -> None:
+        """清理过期条目，并在超限时淘汰最早条目（需在 _lock 内调用）。"""
+        expired = [ip for ip, (_, until, _) in self._failures.items() if until <= now]
+        for ip in expired:
+            self._failures.pop(ip, None)
+        while len(self._failures) > _MAX_THROTTLE_ENTRIES:
+            oldest = next(iter(self._failures))
+            self._failures.pop(oldest, None)
 
     def retry_after(self, ip: str) -> float:
         """该 IP 还需等待的锁定秒数；0 表示可以尝试登录。"""
         now = self._clock()
         with self._lock:
-            fails, locked_until = self._failures.get(ip, (0, 0.0))
-            if locked_until > now:
+            self._prune(now)
+            _, locked_until, locked = self._failures.get(ip, (0, 0.0, False))
+            if locked and locked_until > now:
                 return locked_until - now
-            if locked_until and locked_until <= now:
-                self._failures.pop(ip, None)
             return 0.0
 
     def record_failure(self, ip: str) -> float:
         """记录一次失败，返回锁定剩余秒数（0 表示尚未锁定）。"""
         now = self._clock()
         with self._lock:
-            fails, locked_until = self._failures.get(ip, (0, 0.0))
-            if locked_until and locked_until <= now:
-                fails, locked_until = 0, 0.0
-            fails += 1
-            if fails >= self.max_attempts:
-                locked_until = now + self.lockout_seconds
+            self._prune(now)
+            fails, _, locked = self._failures.get(ip, (0, 0.0, False))
+            if locked:
                 fails = 0
-            self._failures[ip] = (fails, locked_until)
-            return max(0.0, locked_until - now)
+            fails += 1
+            locked = fails >= self.max_attempts
+            if locked:
+                fails = 0
+            # 每次失败刷新记录有效期：未达阈值时仅计数，不锁定；静默 lockout_seconds 后自动过期
+            self._failures[ip] = (fails, now + self.lockout_seconds, locked)
+            self._prune(now)
+            return self.lockout_seconds if locked else 0.0
 
     def record_success(self, ip: str) -> None:
         with self._lock:

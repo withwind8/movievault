@@ -151,3 +151,14 @@ def test_sync_watched_incomplete_fetch_never_deletes(cfg, store, fake_http):
     assert len(store.all_watched()) == 5
     assert rep.watched_removed == 0
     assert any("仅抓取" in e for e in rep.errors)
+
+
+def test_sync_watched_respects_sync_my_rating(cfg, store, fake_http):
+    """关闭 sync_my_rating 时不保存我的星级/短评/日期。"""
+    cfg.section("douban")["sync_my_rating"] = False
+    http = fake_http(interests={0: {"total": 1, "interests": [interest("1", 5, "神作")]}})
+    svc = make_service(cfg, store, http)
+    svc.sync_watched(SyncReport())
+    rec = store.all_watched()[0]
+    assert rec.my_rating is None and rec.comment == "" and rec.my_date == ""
+    assert store.get_movie("1").rating == 8.0  # 影片豆瓣评分仍正常同步

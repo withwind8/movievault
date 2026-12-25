@@ -37,7 +37,7 @@ douban:
   id_overrides: {}
   # 手动权威条目：豆瓣未收录或搜索错配、无法用豆瓣 subject_id 表示的影片。
   # 键为文件名子串（最长优先），subject_id 用 manual_ 前缀且勿与豆瓣数字 ID 冲突；
-  # 完整字段见 docs/DEPLOY.md「未收录影片手动补录与海报兜底」。
+  # 完整字段见 docs/DEPLOY.md「手动补录与海报兜底」。
   manual_entries: {}
   # 海报兜底：{subject_id: 图片URL 或容器内本地图片路径}
   # 用于豆瓣详情接口 403 / 不返回封面的影片，例如 "1302047": "/data/manual_posters/1302047.jpg"
@@ -64,6 +64,8 @@ server:
   api_token: ""
   # 站点对外基础 URL（可选，仅用于日志/通知回显）
   public_base_url: ""
+  # index.html 输出目录（留空使用 storage.data_dir）
+  output_dir: ""
 
 # ----------------------------- 访问登录（推荐开启） --------------------------
 # 设置 password 后，除登录页、/api/login、/api/health 与通知钩子外的所有页面、

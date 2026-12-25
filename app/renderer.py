@@ -10,7 +10,7 @@ import html
 import json
 import os
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from .config import Config
 from .db import Store
@@ -47,7 +47,8 @@ class Renderer:
         self.poster_paths = poster_paths
         tpl = cfg.section("storage")
         self.template_path = Path(
-            os.environ.get("MOVIEVAULT_TEMPLATE", "app/templates/index.html")
+            os.environ.get("MOVIEVAULT_TEMPLATE")
+            or str(Path(__file__).resolve().parent / "templates" / "index.html")
         )
         self.lib_paths = [str(p) for p in (cfg.section("library").get("paths", []) or [])]
         self.auth_enabled = bool(str(cfg.section("auth").get("password", "") or ""))
@@ -124,9 +125,43 @@ class Renderer:
         out = out.replace("__PAGE_SUBTITLE__", html.escape(self.page_subtitle))
         out = out.replace("__AUTH_ENABLED__", "1" if self.auth_enabled else "0")
         self.output_path.parent.mkdir(parents=True, exist_ok=True)
-        self.output_path.write_text(out, encoding="utf-8")
+        # 原子替换：Web 线程随时可能读取 index.html，避免读到半写入内容
+        tmp = self.output_path.with_name(self.output_path.name + ".tmp")
+        tmp.write_text(out, encoding="utf-8")
+        os.replace(tmp, self.output_path)
         return self.output_path
 
     def data_json(self) -> str:
         """供 /api/movies 使用的 JSON 字符串。"""
         return json.dumps(self.movies(), ensure_ascii=False, separators=(",", ":"))
+
+
+class LazyRenderer:
+    """延迟构建 Renderer，供依赖注入使用；海报路径变化时可刷新。"""
+
+    def __init__(self, cfg: Config, store: Store, poster_paths: Dict[str, str]):
+        self._cfg = cfg
+        self._store = store
+        self._poster_paths = poster_paths
+        self._impl: Optional[Renderer] = None
+
+    def _get(self) -> Renderer:
+        if self._impl is None:
+            self._impl = Renderer(self._cfg, self._store, self._poster_paths)
+        return self._impl
+
+    def refresh(self, poster_paths: Optional[Dict[str, str]] = None) -> None:
+        """重建渲染器并刷新海报路径映射。"""
+        if poster_paths is not None:
+            self._poster_paths = poster_paths
+        self._impl = None
+
+    def render(self) -> Path:
+        return self._get().render()
+
+    def data_json(self) -> str:
+        return self._get().data_json()
+
+    @property
+    def output_path(self) -> Path:
+        return self._get().output_path

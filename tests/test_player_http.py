@@ -509,3 +509,22 @@ def test_versioned_poster_immutable_and_static_etag(player_server):
     status, _, _, body = c.req("GET", "/static/movi-player/0.4.1/LICENSE",
                                {**auth, "Accept-Encoding": "gzip", "If-None-Match": headers["etag"]})
     assert status == 304 and body == b""
+
+
+def test_strict_post_input_validation_and_no_store_auth(player_server):
+    """非法 Content-Length / force 被拒绝，登录响应不缓存。"""
+    c, _, _, _ = player_server
+    status, headers, _, _ = c.req("POST", "/api/login", {"Content-Length": "-1"})
+    assert status == 400
+    status, headers, _, _ = c.req("POST", "/api/login", {"Content-Length": "abc"})
+    assert status == 400
+    status, headers, _ = c.login("wrong")
+    assert status == 401 and headers.get("cache-control") == "no-store"
+    status, headers, cookie = c.login("pw")
+    assert status == 200 and headers.get("cache-control") == "no-store"
+    status, headers, _, _ = c.req("POST", "/api/logout", {"Cookie": cookie})
+    assert status == 200 and headers.get("cache-control") == "no-store"
+    status, _, _, _ = c.req("POST", "/api/sync",
+                            {"Cookie": cookie, "Content-Type": "application/json"},
+                            json.dumps({"force": "false"}))
+    assert status == 400

@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from app.models import LocalFile, Movie, WatchedRecord
-from app.renderer import Renderer
+from app.renderer import LazyRenderer, Renderer
 from app.server import WebServer
 from app.sync import SyncEngine
 
@@ -211,3 +211,16 @@ def test_concurrent_shutdown_is_safe(cfg, store, template):
     thread.join(timeout=5)
     assert not errors
     assert server._httpd is None
+
+
+def test_atomic_render_and_lazy_renderer(cfg, store, template):
+    """渲染原子替换不留临时文件；LazyRenderer 可刷新海报路径。"""
+    cfg.section("server")["output_dir"] = str(Path(cfg.section("storage")["data_dir"]))
+    lazy = LazyRenderer(cfg, store, {})
+    out = lazy.render()
+    assert "<title>测试片库</title>" in out.read_text(encoding="utf-8")
+    assert not out.with_name("index.html.tmp").exists()
+    lazy.refresh({"1": "/posters/1.webp"})
+    store.upsert_movie(Movie(subject_id="1", title="新片"))
+    store.upsert_local_file(LocalFile(path="a.mp4", subject_id="1"))
+    assert json.loads(lazy.data_json())[0]["cover"] == "/posters/1.webp"

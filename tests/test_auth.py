@@ -1,7 +1,7 @@
 """登录鉴权模块测试（密码校验、会话令牌、Cookie 属性、失败限速）。"""
 from __future__ import annotations
 
-from app.auth import COOKIE_NAME, AuthManager, LoginThrottle
+from app.auth import _MAX_THROTTLE_ENTRIES, COOKIE_NAME, AuthManager, LoginThrottle
 from app.config import Config
 
 
@@ -128,3 +128,14 @@ def test_manager_throttle_uses_clock():
     assert auth.throttle.record_failure("1.1.1.1") > 0
     clock.advance(11)
     assert auth.throttle.retry_after("1.1.1.1") == 0
+
+
+def test_throttle_bounds_memory():
+    clock = FakeClock()
+    th = LoginThrottle(max_attempts=3, lockout_seconds=60, clock=clock)
+    for i in range(_MAX_THROTTLE_ENTRIES + 25):
+        th.record_failure(f"10.0.{i // 250}.{i % 250}")
+    assert len(th._failures) <= _MAX_THROTTLE_ENTRIES
+    clock.advance(61)
+    assert th.retry_after("10.0.0.0") == 0
+    assert th._failures == {}  # 过期条目被清理

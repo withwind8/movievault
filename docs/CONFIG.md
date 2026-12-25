@@ -1,54 +1,57 @@
 # 配置参考
 
-配置文件为 `config.yaml`（由 `config.example.yaml` 复制而来）。所有项都有默认值，只需写要覆盖的部分。
+[简体中文](CONFIG.md) · [English](en/CONFIG.md)
 
-## 优先级
+配置文件为 `config.yaml`（由 `config.example.yaml` 复制而来）。所有项都有默认值，只需写要覆盖的部分；启动时集中校验，非法配置会快速失败并给出可读错误。
+
+## 优先级与环境变量
 
 `环境变量 > config.yaml > 内置默认值`
 
-环境变量命名：`MOVIEVAULT_` + 配置路径的大写下划线形式。例如：
+环境变量命名：`MOVIEVAULT_` + 配置路径的大写下划线形式；路径含下划线时按最长键匹配。例如：
 
 | 配置项 | 环境变量 |
 | --- | --- |
 | `server.port` | `MOVIEVAULT_SERVER_PORT` |
 | `douban.user_id` | `MOVIEVAULT_DOUBAN_USER_ID` |
 | `library.paths` | `MOVIEVAULT_LIBRARY_PATHS`（逗号分隔） |
-| `scheduler.enabled` | `MOVIEVAULT_SCHEDULER_ENABLED` |
+| `auth.password` | `MOVIEVAULT_AUTH_PASSWORD`（数字密码保持字符串） |
+| `network.tmdb_api_key` | `MOVIEVAULT_NETWORK_TMDB_API_KEY` |
 
-字符串中的 `${VAR}` 会在加载时替换为对应环境变量（如 `paths: ["${MEDIA_ROOT}"]`）。
+字符串中的 `${VAR}` 在加载时替换为对应环境变量（如 `paths: ["${MEDIA_ROOT}"]`）。另有仅在无对应环境变量时使用的路径：`MOVIEVAULT_CONFIG`（配置文件位置）、`MOVIEVAULT_TEMPLATE`（主页模板）、`MOVIEVAULT_LOGIN_TEMPLATE`（登录页模板）；`MOVIEVAULT_INSECURE_SSL=1` 可关闭出站 HTTPS 证书校验（不推荐）。
 
 ## library（影片文件库）
 
 | 项 | 默认 | 说明 |
 | --- | --- | --- |
-| `paths` | `[/movies]` | 容器内可访问的电影目录，可多个。Docker 需挂载对应宿主机目录 |
-| `video_extensions` | 常见视频后缀 | 视为视频文件的扩展名 |
-| `exclude_dirs` | `.git,.workbuddy,posters,movie-vault` | 任意层级命中即跳过该目录（可按需加入系统/回收目录） |
+| `paths` | `[/movies]` | 容器内可访问的电影目录，可多个；Docker 需挂载对应宿主机目录 |
+| `video_extensions` | 常见视频后缀 | 视为视频文件的扩展名（小写比较） |
+| `exclude_dirs` | `.git,.workbuddy,posters,movie-vault` | 任意层级命中即跳过该目录 |
 | `scan_on_start` | `true` | 启动后立即扫描（随后按调度节奏） |
 
-## douban（豆瓣账号）
+## douban（豆瓣账号与手动补录）
 
 | 项 | 默认 | 说明 |
 | --- | --- | --- |
 | `enabled` | `true` | 关闭后只做本地扫描，不联网 |
-| `user_id` | 空（必填） | 豆瓣数字 UID（如 `YOUR_DOUBAN_UID`） |
+| `user_id` | 空（启用时必填） | 豆瓣数字 UID |
 | `nickname` | 空 | 仅用于页面标题展示 |
-| `status` | `done` | 观影状态：`done`=已看；`wish`=想看；`doing`=在看 |
-| `page_size` | `50` | 每页条目数，接口经验值 50 稳定 |
-| `sync_my_rating` | `true` | 是否读取我的评分/短评/日期 |
-| `id_overrides` | `{}` | 权威 ID 覆盖：`片名关键词: subject_id`。搜索错配时用它兜底 |
+| `status` | `done` | 观影状态：`done`=已看、`wish`=想看、`doing`=在看 |
+| `page_size` | `50` | 每页条目数 |
+| `sync_my_rating` | `true` | 是否读取我的评分/短评/观看日期 |
+| `id_overrides` | `{}` | 权威 ID 覆盖：`文件名关键词: 豆瓣 subject_id`（最长关键词优先） |
+| `manual_entries` | `{}` | 豆瓣未收录影片的离线元数据条目（见 [部署指南](DEPLOY.md)「手动补录与海报兜底」） |
+| `poster_overrides` | `{}` | 海报兜底：`{subject_id: 容器内本地图片路径或外链}` |
 
-> **重要**：`id_overrides` 解决「按片名搜索不可靠」的问题。若某部老版电影被新版淹没，把**文件名中足够独特的子串**映射到正确的豆瓣 ID 即可，程序会优先用 ID 直接取详情，绝不再走搜索（即使详情请求失败也不会回退搜索）。
->
-> 修改或新增该映射后，下一次同步（页面右上角「↻ 同步」或定时同步）会自动纠正**已登记本地文件**的错配，并在同步摘要中记录「纠正匹配N」，无需删除重建数据库。
->
-> 由于豆瓣 `subject_abstract` 接口已不再返回 `cover` 字段，走权威 ID 匹配的影片可能没有 `cover_url`；同步时会自动调用 rexxar 影片详情补取海报地址并下载缺失海报（单次最多补 30 部，避免触发限流）。若个别条目被豆瓣接口 403 拦截，同步报告会列出「海报地址获取失败」，可手动将海报文件放到 `poster_dir/{subject_id}.webp`。
+匹配优先级：`manual_entries` → `id_overrides` → 豆瓣搜索 + 严格片名/年份校验（年份差 ≤2 年；中文片名须一致、仅带副标题/续集后缀，或高度相似且年份差 ≤1 年）。不合格候选直接丢弃，不会写入错配。覆盖配置变更后，下一次同步自动纠正已有本地文件的错配并清理孤立元数据。
+
+`manual_entries` 的 `subject_id` 必须唯一、匹配 `[A-Za-z0-9_-]{1,64}` 且不能是纯数字豆瓣 ID（推荐 `manual_<片名>_<年份>`）。手动条目完全离线，不请求豆瓣详情、不参与评分刷新，评分留空。
 
 ## storage（数据存储）
 
 | 项 | 默认 | 说明 |
 | --- | --- | --- |
-| `data_dir` | `/data` | 数据根目录（SQLite + 海报），务必持久化挂载 |
+| `data_dir` | `/data` | 数据根目录（SQLite + 渲染页面），务必持久化挂载 |
 | `sqlite_name` | `library.db` | 元数据文件名 |
 | `poster_dir` | `/data/posters` | 海报目录，文件名 `{subject_id}.webp` |
 | `poster_url_prefix` | `/posters/` | 网页中海报引用前缀 |
@@ -59,37 +62,32 @@
 | --- | --- | --- |
 | `host` | `0.0.0.0` | 监听地址 |
 | `port` | `8080` | 监听端口 |
-| `page_title` | 私人电影库 | 页面标题 |
+| `page_title` | `私人电影库` | 页面标题 |
 | `page_subtitle` | 空（自动生成） | 页面副标题 |
-| `api_token` | 空 | 设置后 `POST /api/sync` 需带 `X-Api-Token` 头（建议设置，尤其暴露到局域网以外时）；启用访问登录后，已登录会话也可调用 |
+| `api_token` | 空 | 设置后 `POST /api/sync` 可用 `X-Api-Token` 调用（建议设置） |
 | `public_base_url` | 空 | 对外 URL（仅日志/通知回显） |
+| `output_dir` | 空（使用 `data_dir`） | `index.html` 输出目录 |
 
 ## auth（访问登录，推荐开启）
 
-服务会直接读取并流式提供影片文件，**强烈建议设置访问密码**。
+服务直接读取并流式提供影片文件，**强烈建议设置访问密码**。
 
 | 项 | 默认 | 说明 |
 | --- | --- | --- |
-| `password` | 空 | 访问密码。**留空则关闭登录**（保持旧行为，全部页面/API 公开）；设置后除 `/login`、`/api/login`、`/api/health` 与通知钩子外，页面、API、海报、视频流、字幕均需登录 |
-| `session_days` | `7` | 登录会话有效天数（Cookie `Max-Age`） |
-| `cookie_secure` | `false` | 通过 HTTPS 反向代理对外时设为 `true`，Cookie 仅经 HTTPS 发送 |
+| `password` | 空 | 访问密码；留空则关闭登录；设置后除 `/login`、`/api/login`、`/api/health` 与通知钩子外均需登录 |
+| `session_days` | `7` | 会话有效天数（Cookie `Max-Age`） |
+| `cookie_secure` | `false` | 经 HTTPS 反向代理对外时设为 `true` |
 | `max_failed_attempts` | `5` | 同一 IP 连续失败多少次后临时锁定 |
-| `lockout_seconds` | `300` | 锁定时长（秒），锁定期内登录返回 HTTP 429 与 `Retry-After` |
+| `lockout_seconds` | `300` | 锁定时长（秒），锁定期内返回 429 + `Retry-After` |
 
-实现要点：
-
-- 会话令牌为 `过期时间.HMAC-SHA256` 的无状态签名串，签名密钥由密码派生，**修改密码后所有旧会话立即失效**。
-- Cookie 属性：`HttpOnly; SameSite=Lax; Path=/`（`cookie_secure=true` 时附加 `Secure`）。
-- 登录失败按来源 IP 计数并指数/定时锁定；成功后清零。反向代理后部署时注意 `X-Forwarded-For` 不会被信任（只取连接来源 IP）。
-- 后台同步接口 `POST /api/sync`：配置了 `server.api_token` 时仍可用 `X-Api-Token` 直接调用；未配置时需先登录。支持 `{"mode": "all|local|online|posters", "force": false}` 分模式执行；页面右上角「↻ 同步」按钮即调用此接口（仅登录态显示）。
-- 可用环境变量 `MOVIEVAULT_AUTH_PASSWORD` 覆盖密码，避免把明文写进 `config.yaml`（例如放在 `.env` 或容器 Secret 中）。
+会话令牌为 `过期时间.HMAC-SHA256`，密钥由密码派生，修改密码后所有旧会话立即失效；Cookie 属性为 `HttpOnly; SameSite=Lax; Path=/`（`cookie_secure=true` 时附加 `Secure`）。失败计数按来源 IP 记录并限制内存占用；反向代理后的 `X-Forwarded-For` 不被信任。
 
 ## scheduler（定时调度）
 
 | 项 | 默认 | 说明 |
 | --- | --- | --- |
 | `enabled` | `true` | 是否启用后台定时同步 |
-| `mode` | `interval` | `interval`（每隔 N 小时）或 `cron`（每天固定时刻） |
+| `mode` | `interval` | `interval` 或 `cron` |
 | `interval_hours` | `6` | interval 模式的间隔小时数 |
 | `cron_at` | `03:30` | cron 模式的时刻（HH:MM，容器时区） |
 | `run_on_start` | `true` | 启动后立即同步一次 |
@@ -108,9 +106,11 @@
 | `circuit_threshold` | `3` | 连续空结果/限流达到阈值即熔断 |
 | `circuit_cooldown` | `60` | 熔断冷却秒数 |
 | `poster_workers` | `4` | 海报下载并发数 |
-| `user_agents` | `[]` | 自定义 UA 池（留空用内置） |
+| `user_agents` | `[]` | 自定义 UA 池（留空使用内置） |
+| `tmdb_api_key` | 空 | 可选 TMDB API Key，用于豆瓣详情无封面时按片名+年份兜底查海报 |
+| `tmdb_poster_size` | `w500` | TMDB 海报尺寸（`w500` / `w780` / `original` 等） |
 
-> 若网络环境稳定、豆瓣响应快，可调小 `request_delay`；若频繁被限流，调大 `request_delay` 与 `circuit_cooldown`。环境变量 `MOVIEVAULT_INSECURE_SSL=1` 可在缺 CA 证书的容器中关闭证书校验（不推荐）。
+单次请求的多次重试只计一次熔断；海报 CDN 下载不受 API 熔断影响。日志中的 URL 查询串会对 `api_key` 等凭据脱敏。被限流时调大 `request_delay` 与 `circuit_cooldown`。
 
 ## notifier（文件变化通知，可选）
 
@@ -119,13 +119,13 @@
 | `enabled` | `false` | 是否启用 Webhook 通知端点 |
 | `webhook_path` | `/api/notify` | 通知路径 |
 | `debounce_seconds` | `8` | 连续通知合并窗口（秒） |
-| `notify_token` | 空 | 设置后需 `X-Notify-Token` 头校验 |
-
-该能力是**可选增强**：外部工具（文件监控、任务计划等）可在文件增删后 POST 该端点，触发即时增量同步；不开通也不影响定时扫描。
+| `notify_token` | 空 | 设置后需 `X-Notify-Token` 头校验（务必设置） |
 
 ## logging
 
 | 项 | 默认 | 说明 |
 | --- | --- | --- |
-| `level` | `INFO` | 日志级别 |
+| `level` | `INFO` | `DEBUG` / `INFO` / `WARNING` / `ERROR` |
 | `file` | 空 | 留空只输出到 stdout（Docker 推荐） |
+
+每行日志自带本地时间（由 `TZ` 决定）与模块标签，例如 `[sync]`、`[poster]`、`[net]`、`[auth]`、`[web]`。

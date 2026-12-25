@@ -1,7 +1,6 @@
 """SQLite 存储层。
 
-为什么用 SQLite：单文件、零服务进程、事务安全、可高效去重与增量更新，
-比原来"多个 JSON + JSONL 文件"更可靠（避免索引串位、并发写坏文件）。
+选用 SQLite：单文件、零独立服务进程、事务安全、可高效去重与增量更新。
 所有写操作带事务；读操作返回模型对象或轻量字典。
 """
 from __future__ import annotations
@@ -304,7 +303,10 @@ class Store:
 
     # ------------------------------ 视图数据 ------------------------------
     def build_movies_view(self) -> List[Dict[str, Any]]:
-        """合并三张表，生成前端所需的两层播放器视图（本地 + 已看 + 仅记录）。"""
+        """合并 movies / local_files / watched 三张表，生成前端电影视图。
+
+        只输出「有本地文件」或「有已看记录」的影片；仅有元数据的孤立行不展示。
+        """
         conn = self._connect()
         movies = {m.subject_id: m for m in self.all_movies()}
         watched = {w.subject_id: w for w in self.all_watched()}
