@@ -422,3 +422,33 @@ def test_builtin_player_static_assets(player_server):
                 "/static/jassub/2.5.39/../server.py",
                 "/static/jassub/2.5.39/unknown.wasm"):
         assert c.req("GET", bad, auth)[0] == 404, bad
+
+
+def test_media_write_timeout_is_silent(player_server, monkeypatch, tmp_path):
+    """取消单长连接 Range 时客户端写入超时属于正常断开，不记错误日志。"""
+    _, server, _, _ = player_server
+    fp = tmp_path / "clip.mp4"
+    fp.write_bytes(b"x" * 2048)
+    messages = []
+    monkeypatch.setattr("app.server.log_line", lambda tag, msg: messages.append((tag, msg)))
+
+    class FakeWriter:
+        def write(self, chunk):
+            raise TimeoutError("timed out")
+
+    class FakeHandler:
+        command = "GET"
+        headers = {"Range": "bytes=0-"}
+        wfile = FakeWriter()
+
+        def send_response(self, code):
+            pass
+
+        def send_header(self, key, value):
+            pass
+
+        def end_headers(self):
+            pass
+
+    server._serve_file(FakeHandler(), fp)
+    assert messages == []

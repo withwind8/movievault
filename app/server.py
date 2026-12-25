@@ -480,8 +480,8 @@ class WebServer:
                         break
                     h.wfile.write(chunk)
                     remaining -= len(chunk)
-        except (BrokenPipeError, ConnectionResetError):
-            # 拖动进度条或关闭播放器导致客户端断开：正常现象，静默结束
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, TimeoutError):
+            # 拖动进度条、取消长连接或关闭播放器导致写入超时/断开：正常现象，静默结束
             return
         except OSError as exc:
             self._log(f"读取媒体失败 {fp.name}: {exc!r}")
