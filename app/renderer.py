@@ -46,9 +46,20 @@ class Renderer:
         """生成前端电影数据；海报 URL 指向本地文件，并附带字幕清单。"""
         rows = self.store.build_movies_view()
         dir_cache: Dict[str, List[str]] = {}
+        # 海报可能在 Renderer 初始化之后才由同步补齐，实时扫描海报目录，
+        # 保证「拿到海报后第一时间」在数据与页面中反映，无需重启服务。
+        storage = self.cfg.section("storage")
+        poster_dir = Path(str(storage.get("poster_dir", "") or ""))
+        prefix = str(storage.get("poster_url_prefix", "/posters/"))
+        live_posters = (
+            {p.stem: prefix + p.name for p in poster_dir.glob("*.webp") if p.is_file()}
+            if poster_dir.is_dir() else {}
+        )
         for m in rows:
             sid = m.get("subject_id", "")
-            if sid in self.poster_paths:
+            if sid in live_posters:
+                m["cover"] = live_posters[sid]
+            elif sid in self.poster_paths:
                 m["cover"] = self.poster_paths[sid]
             elif m.get("cover", "").startswith("http"):
                 # 未下载的海报不用远程地址（豆瓣防盗链），置空走占位

@@ -156,6 +156,25 @@ def test_webp_download_falls_back_to_jpg(cfg, store, fake_http):
     assert is_image_bytes(data, min_bytes=1) and data == jpg
 
 
+def test_cover_url_written_back_after_poster_download(cfg, store, fake_http):
+    """海报落盘后第一时间回写 cover_url，避免数据库字段仍为空。"""
+    url = "https://img3.doubanio.com/view/photo/s_ratio_poster/public/p9.webp"
+    store.upsert_movie(Movie(subject_id="9", title="测试", cover_url=url))
+    http = fake_http(poster=FAKE_POSTER)
+    original = http.poster_bytes
+
+    def poster_bytes(u):
+        store.set_cover_url("9", "")  # 模拟下载前数据库 cover_url 为空
+        return original(u)
+
+    http.poster_bytes = poster_bytes
+    douban = DoubanService(cfg, store, http)
+    report = SyncReport()
+    douban.sync_posters(report)
+    assert report.posters_downloaded == 1
+    assert store.get_movie("9").cover_url == url
+
+
 def test_html_response_is_never_saved_as_poster(cfg, store, fake_http):
     """豆瓣返回 HTML 错误页时不落盘，避免浏览器解码失败。"""
     from pathlib import Path

@@ -55,6 +55,17 @@ def test_render_uses_local_poster_only(cfg, store, template):
     assert data[0]["cover"] == ""  # 未下载 -> 不用远程地址（防盗链）
 
 
+def test_cover_appears_immediately_after_poster_lands(cfg, store, template):
+    """海报在 Renderer 初始化之后落盘时，无需重启即可在数据中看到 cover。"""
+    store.upsert_movie(Movie(subject_id="99", title="新片"))
+    r = Renderer(cfg, store, {})
+    assert r.movies()[0]["cover"] == ""
+    poster = Path(cfg.section("storage")["poster_dir"]) / "99.webp"
+    poster.parent.mkdir(parents=True, exist_ok=True)
+    poster.write_bytes(b"RIFF" + b"\x00" * 40 + b"WEBP")
+    assert r.movies()[0]["cover"] == "/posters/99.webp"
+
+
 def test_render_marks_playable_subtitles_and_auth_flag(cfg, store, tmp_path, template):
     (tmp_path / "film.mp4").write_bytes(b"video")
     (tmp_path / "film.zh.srt").write_text("1\n00:00:01,000 --> 00:00:02,000\n你好\n", encoding="utf-8")

@@ -5481,7 +5481,10 @@ var Movi = function(A) {
       }
     }
     static needsSoftwareDecoding(A2) {
-      return false;
+      const I2 = String(A2 || "").toLowerCase();
+      // 浏览器 WebCodecs 对这些编码普遍不支持或解码不稳定（如 MKV 常见 AC3 / E-AC3 / DTS），
+      // 直接走 WASM 软解；AAC / MP3 / Opus / FLAC 等仍优先 WebCodecs 硬解。
+      return /^(ac3|eac3|ec3|ac-3|ec-3|dts|dtsc|dtse|dtsx|truehd|mlp|alac)$/.test(I2);
     }
     handleSoftwareBroken() {
       if (0 === this.swFramesProduced && this.currentTrack && !this._failFast && this.swRevertAttempts < MoviAudioDecoder.MAX_SW_REVERTS) {

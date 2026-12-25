@@ -445,7 +445,7 @@ class DoubanService:
         if not todo:
             return
 
-        def work(item: Tuple[str, str]) -> Tuple[str, bool]:
+        def work(item: Tuple[str, str]) -> Tuple[str, str, bool]:
             sid, url = item
             data = self.http.poster_bytes(url)
             if not is_image_bytes(data) and url.endswith(".webp"):
@@ -454,16 +454,24 @@ class DoubanService:
             if is_image_bytes(data):
                 try:
                     (self.poster_dir / f"{sid}.webp").write_bytes(data)
-                    return sid, True
+                    return sid, url, True
                 except OSError:
-                    return sid, False
-            return sid, False
+                    return sid, url, False
+            return sid, url, False
 
+        prefix = str(self.cfg.section("storage").get("poster_url_prefix", "/posters/"))
+        renderer_posters = getattr(getattr(self, "renderer", None), "poster_paths", None)
         with ThreadPoolExecutor(max_workers=max(1, self.poster_workers)) as ex:
             futures = [ex.submit(work, item) for item in todo]
             for fut in as_completed(futures):
                 try:
-                    _, ok = fut.result()
+                    sid, url, ok = fut.result()
+                    if ok:
+                        # 海报落盘后第一时间回写数据库 cover_url 与渲染路径，
+                        # 避免 DB / 页面仍留空直到下次同步或重启。
+                        self.store.set_cover_url(sid, url)
+                        if isinstance(renderer_posters, dict):
+                            renderer_posters[sid] = prefix + sid + ".webp"
                     report.posters_downloaded += int(ok)
                 except Exception:  # noqa: BLE001
                     pass

@@ -397,7 +397,7 @@ def test_builtin_player_static_assets(player_server):
     assert status == 200 and headers["content-type"] == "application/javascript; charset=utf-8"
     assert b"customElements.define" in body
     assert b"fonts.googleapis.com" not in body, "no external font stylesheet"
-    assert b"static needsSoftwareDecoding(A2) {\n      return false;" in body, "prefer WebCodecs audio"
+    assert b"return /^(ac3|eac3|ec3|ac-3|ec-3|dts|dtsc|dtse|dtsx|truehd|mlp|alac)$/.test(I2);" in body, "software decode AC3/DTS, WebCodecs for AAC"
     assert b"if (this.knownSize > 0) return this.knownSize;" in body, "skip HEAD via known size"
     assert b"let g2 = 0, C2 = false, Q2 = 0, E2 = 0, t2 = A2, s2 = true, n2 = null;" in body, "single open-ended range stream"
     assert b'Number(this.getAttribute("filesize")) > 0' in body, "filesize attribute wired"
