@@ -64,7 +64,8 @@ class SyncEngine:
             return "、".join(items)
         return "、".join(items[:limit]) + f" 等{len(items)}项"
 
-    def _log_outcome(self, report: SyncReport, elapsed: float, rebuilt: bool, *, ok: bool) -> None:
+    def _log_outcome(self, report: SyncReport, elapsed: float, rebuilt: bool, *, ok: bool,
+                     mode: str = "all", force: bool = False) -> None:
         parts: List[str] = []
         if report.local_added:
             names = [os.path.basename(p) for p in report.local_added]
@@ -91,8 +92,10 @@ class SyncEngine:
         counts = self.store.counts()
         head = "同步完成" if ok else "同步失败"
         detail = "；".join(parts) if parts else "无变化"
+        stages = " ".join(f"{k}={v:.1f}s" for k, v in report.stages.items())
         self._log_line(
-            f"{head}（{elapsed:.1f}s）: {detail} | 本地 {counts['local_files']} 部 / 已看 {counts['watched']} 条"
+            f"{head}（{elapsed:.1f}s, mode={mode}, force={force}）: {detail} | "
+            f"本地 {counts['local_files']} 部 / 已看 {counts['watched']} 条 | 阶段 {stages}"
         )
         if report.errors:
             self._log_line(f"提示 {len(report.errors)} 条: {self._brief(report.errors, 2)}")
@@ -102,11 +105,12 @@ class SyncEngine:
         """执行一次同步。
 
         mode:
-          all     - 本地扫描 + 豆瓣已看/评分 + 海报 + 重建（默认）
-          local   - 仅本地文件扫描、匹配与统计刷新 + 重建
-          online  - 仅豆瓣已看/评分与海报 + 重建（跳过本地扫描）
-          posters - 仅补齐缺失海报 + 重建
+          all     - 本地扫描 + 豆瓣已看/评分 + 全库海报 + 重建（默认）
+          local   - 仅本地文件扫描、匹配与统计刷新 + 本地影片海报补齐 + 重建
+          online  - 仅豆瓣已看/评分与全库海报 + 重建（跳过本地扫描）
+          posters - 仅补齐全库缺失海报 + 重建
         force=True 时强制全量刷新已看与评分。
+        各阶段耗时逐行写入日志，并汇总到 report.stages，方便定位慢步骤。
         """
         if mode not in ("all", "local", "online", "posters"):
             return SyncOutcome(ok=False, report=SyncReport(errors=[f"未知同步模式: {mode}"]))
@@ -114,12 +118,22 @@ class SyncEngine:
             return SyncOutcome(ok=False, report=SyncReport(errors=["同步正在进行中"]))
         self._running = True
         t0 = time.monotonic()
+        stage_start = t0
         rebuilt = False
         report = SyncReport(started_at=now_str())
+
+        def mark(name: str) -> None:
+            nonlocal stage_start
+            now = time.monotonic()
+            dt = now - stage_start
+            report.stages[name] = round(dt, 2)
+            self._log_line(f"阶段完成: {name} {dt:.1f}s (mode={mode})")
+            stage_start = now
+
+        self._log_line(f"同步开始(mode={mode}, force={force})")
         try:
             do_local = mode in ("all", "local")
             do_online = mode in ("all", "online")
-            do_posters = mode in ("all", "online", "posters")
             local_count: Optional[int] = None
 
             if do_local:
@@ -129,6 +143,7 @@ class SyncEngine:
                     lib.get("paths", []), lib.get("video_extensions", []), lib.get("exclude_dirs", []),
                 )
                 local_count = len(current)
+                mark("本地扫描")
                 known = self.store.all_local_paths()
                 added, removed = diff_files(current, known)
                 report.local_added = added
@@ -139,20 +154,24 @@ class SyncEngine:
                     lf = current[path]
                     self.douban.match_local(lf, report)
                     self.store.upsert_local_file(lf)
+                mark("本地匹配")
                 # 已存在文件也刷新 size/mtime（供「本地文件时间」排序使用），不重复走豆瓣匹配
                 unchanged = sorted(set(current) - set(added))
                 self.store.refresh_local_stats([(p, current[p].size, current[p].mtime) for p in unchanged])
                 # id_overrides 变更立即纠正已有文件的错配
                 self.douban.reconcile_overrides(report)
+                mark("本地统计与覆盖纠正")
 
             # 2) 豆瓣已看 + 评分（增量）
             if do_online:
                 self.douban.sync_watched(report, force=force)
+                mark("豆瓣已看")
                 self.douban.refresh_ratings(report, force=force)
+                mark("豆瓣评分")
 
-            # 3) 海报（只补缺失）
-            if do_posters:
-                self.douban.sync_posters(report)
+            # 3) 海报（只补缺失）；local 模式也补本地影片的海报，避免新片无图
+            self.douban.sync_posters(report, local_only=(mode == "local"))
+            mark("海报补齐")
 
             # 4) 重建网页
             do_rebuild = rebuild
@@ -161,6 +180,7 @@ class SyncEngine:
             if do_rebuild:
                 self.renderer.render()
                 rebuilt = True
+                mark("页面重建")
 
             states = {"last_sync": now_str()}
             if local_count is not None:
@@ -169,14 +189,14 @@ class SyncEngine:
             report.finished_at = now_str()
             outcome = SyncOutcome(ok=True, report=report)
             self._last_outcome = outcome
-            self._log_outcome(report, time.monotonic() - t0, rebuilt, ok=True)
+            self._log_outcome(report, time.monotonic() - t0, rebuilt, ok=True, mode=mode, force=force)
             return outcome
         except Exception as exc:  # noqa: BLE001 - 保证任何异常都记录且不锁死
             report.errors.append(f"同步异常: {exc!r}")
             report.finished_at = now_str()
             outcome = SyncOutcome(ok=False, report=report)
             self._last_outcome = outcome
-            self._log_outcome(report, time.monotonic() - t0, rebuilt, ok=False)
+            self._log_outcome(report, time.monotonic() - t0, rebuilt, ok=False, mode=mode, force=force)
             return outcome
         finally:
             self._running = False

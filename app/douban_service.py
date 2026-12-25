@@ -28,6 +28,7 @@ from .matcher import (
     _cover_url_of, infer_languages, norm_regions, normalize_poster_url,
     override_sid, parse_abstract, photo_page_image_url, pick_best,
 )
+from .logutil import log as log_line
 from .models import LocalFile, Movie, WatchedRecord
 from .scanner import ParsedName, parse_filename
 
@@ -56,6 +57,7 @@ class SyncReport:
     posters_resolved: int = 0
     poster_errors: List[str] = field(default_factory=list)
     errors: List[str] = field(default_factory=list)
+    stages: Dict[str, float] = field(default_factory=dict)
 
     def as_dict(self) -> Dict[str, Any]:
         d = self.__dict__.copy()
@@ -150,6 +152,8 @@ class DoubanService:
         st = cfg.section("storage")
         self.poster_dir = Path(str(st.get("poster_dir", "/data/posters"))).expanduser()
         self.poster_dir.mkdir(parents=True, exist_ok=True)
+        # 豆瓣详情持续 403 的条目短期内不再重复请求，避免每次同步触发多轮退避导致耗时数十秒
+        self._detail_failures: Dict[str, float] = {}
 
     # ---------------------------- 已看记录 --------------------------------
     def sync_watched(self, report: SyncReport, *, force: bool = False) -> None:
@@ -389,20 +393,44 @@ class DoubanService:
         url = re.sub(r"/[mls]_ratio_poster/", "/s_ratio_poster/", url)
         return re.sub(r"\.(jpg|jpeg|png)(\?.*)?$", ".webp", url)
 
-    def sync_posters(self, report: SyncReport, *, max_resolve: int = 120) -> None:
+    def _detail_cover(self, sid: str) -> str:
+        """带短期负缓存的 rexxar 详情封面地址，避免反复撞 403 触发多轮退避。"""
+        now = time.monotonic()
+        if self._detail_failures.get(sid, 0.0) > now:
+            return ""
+        detail = self.http.movie_detail(sid)
+        url = _cover_url_of(detail) if detail else ""
+        if url:
+            self._detail_failures.pop(sid, None)
+        else:
+            self._detail_failures[sid] = now + 1800.0
+        return url
+
+    def sync_posters(self, report: SyncReport, *, max_resolve: int = 120,
+                     local_only: bool = False) -> None:
         """补齐缺失/损坏海报（断点续传）。
 
         subject_abstract 已不再返回 cover，本地新增片走详情补取图片地址；
         历史版本曾把豆瓣照片页链接（movie.douban.com/photos/photo/...）当成
         图片地址，导致下载到 HTML 而非 WebP，这里一并规范化并覆盖修复。
+
+        local_only=True 时仅处理本地可播放影片（供「仅同步本地」使用），
+        避免每次本地同步都为历史无海报条目重复发起豆瓣详情请求。
         """
+        t0 = time.monotonic()
+        local_sids = self.store.local_sids()
         missing = [m for m in self.store.all_movies()
                    if m.subject_id and not self._valid_poster_file(m.subject_id)]
+        if local_only:
+            missing = [m for m in missing if m.subject_id in local_sids]
+            scope = "仅本地"
+        else:
+            scope = "全库"
+        # 本地可播放影片优先，保证用户新加的片子最先拿到海报
+        missing.sort(key=lambda m: (m.subject_id not in local_sids, m.subject_id))
+        log_line("poster", f"海报补齐开始({scope}): 缺失 {len(missing)} 部")
         if not missing:
             return
-        # 本地可播放影片优先，保证用户新加的片子最先拿到海报
-        local_sids = self.store.local_sids()
-        missing.sort(key=lambda m: (m.subject_id not in local_sids, m.subject_id))
 
         # 1) 补取/修正 cover_url（限量，避免大批量触发豆瓣限流）
         need_url = [
@@ -424,17 +452,20 @@ class DoubanService:
             if not url:
                 url = normalize_poster_url(mov.cover_url)
             if not url:
-                detail = self.http.movie_detail(mov.subject_id)
-                url = _cover_url_of(detail) if detail else ""
+                url = self._detail_cover(mov.subject_id)
+                if not url and self._detail_failures.get(mov.subject_id, 0.0) > time.monotonic():
+                    log_line("poster", f"海报地址近期失败，跳过重试: {mov.subject_id}")
             if url:
                 url = self._poster_url(url)
                 self.store.set_cover_url(mov.subject_id, url)
                 mov.cover_url = url
                 report.posters_resolved += 1
+                log_line("poster", f"补齐海报地址: {mov.subject_id} -> {url}")
             else:
                 msg = f"海报地址获取失败: {mov.title or mov.subject_id} ({mov.subject_id})"
                 report.poster_errors.append(msg)
                 report.errors.append(msg)
+                log_line("poster", msg)
 
         # 2) 并发下载缺失/损坏海报
         todo = [
@@ -442,39 +473,56 @@ class DoubanService:
             for m in missing
             if (u := self._poster_url(str(m.cover_url)))
         ]
+        log_line("poster", f"海报下载队列({scope}): {len(todo)} 部, 并发 {max(1, self.poster_workers)}")
         if not todo:
+            log_line("poster", f"海报补齐结束({scope}): 无待下载项, 耗时 {time.monotonic() - t0:.1f}s")
             return
 
-        def work(item: Tuple[str, str]) -> Tuple[str, str, bool]:
+        def work(item: Tuple[str, str]) -> Tuple[str, str, bool, int, str]:
             sid, url = item
-            data = self.http.poster_bytes(url)
-            if not is_image_bytes(data) and url.endswith(".webp"):
-                # 少数豆瓣图片没有 .webp 变体，回退请求原始 .jpg（内容仍可被浏览器解码）
-                data = self.http.poster_bytes(url[:-5] + ".jpg")
-            if is_image_bytes(data):
-                try:
+            try:
+                data = self.http.poster_bytes(url)
+                if not is_image_bytes(data) and url.endswith(".webp"):
+                    # 少数豆瓣图片没有 .webp 变体，回退请求原始 .jpg（内容仍可被浏览器解码）
+                    data = self.http.poster_bytes(url[:-5] + ".jpg")
+                if is_image_bytes(data):
                     (self.poster_dir / f"{sid}.webp").write_bytes(data)
-                    return sid, url, True
-                except OSError:
-                    return sid, url, False
-            return sid, url, False
+                    return sid, url, True, len(data), ""
+                return sid, url, False, 0, "响应非图片（可能限流/重定向）"
+            except Exception as exc:  # noqa: BLE001
+                return sid, url, False, 0, repr(exc)
 
         prefix = str(self.cfg.section("storage").get("poster_url_prefix", "/posters/"))
         renderer_posters = getattr(getattr(self, "renderer", None), "poster_paths", None)
+        failed = 0
         with ThreadPoolExecutor(max_workers=max(1, self.poster_workers)) as ex:
             futures = [ex.submit(work, item) for item in todo]
             for fut in as_completed(futures):
                 try:
-                    sid, url, ok = fut.result()
+                    sid, url, ok, size, reason = fut.result()
                     if ok:
                         # 海报落盘后第一时间回写数据库 cover_url 与渲染路径，
                         # 避免 DB / 页面仍留空直到下次同步或重启。
                         self.store.set_cover_url(sid, url)
                         if isinstance(renderer_posters, dict):
                             renderer_posters[sid] = prefix + sid + ".webp"
+                        log_line("poster", f"海报落盘: {sid} ({size}B) <- {url}")
+                    else:
+                        failed += 1
+                        msg = f"海报下载失败: {sid} <- {url} ({reason})"
+                        report.poster_errors.append(msg)
+                        report.errors.append(msg)
+                        log_line("poster", msg)
                     report.posters_downloaded += int(ok)
-                except Exception:  # noqa: BLE001
-                    pass
+                except Exception as exc:  # noqa: BLE001
+                    failed += 1
+                    msg = f"海报任务异常: {exc!r}"
+                    report.poster_errors.append(msg)
+                    report.errors.append(msg)
+                    log_line("poster", msg)
+        log_line("poster", f"海报补齐结束({scope}): 地址补齐 {report.posters_resolved}, "
+                           f"下载成功 {report.posters_downloaded}, 失败 {failed}, "
+                           f"耗时 {time.monotonic() - t0:.1f}s")
 
     def local_poster_paths(self) -> Dict[str, str]:
         """返回 {subject_id: 本地海报文件名}，供渲染层生成 /posters/{sid}.webp。"""

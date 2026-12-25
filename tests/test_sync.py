@@ -234,3 +234,57 @@ def test_sync_modes_only_run_requested_stages(cfg, store, fake_http, tmp_path):
 
     r = engine.run(mode="bogus")
     assert not r.ok and "未知同步模式" in r.report.errors[0]
+
+
+def test_local_sync_fetches_local_posters_and_logs_stages(cfg, store, fake_http, tmp_path, capsys):
+    """「仅同步本地」的新片也要立即抓海报，并记录各阶段耗时。"""
+    fname = "Rose.2026.1080p.BluRay.mp4"
+    (tmp_path / fname).write_bytes(b"video")
+    cfg.section("douban")["id_overrides"] = {"Rose.2026": "35322132"}
+    url = "https://img3.doubanio.com/view/photo/s_ratio_poster/public/p2935294362.jpg"
+    http = fake_http(
+        abstracts={"35322132": {"title": "罗斯 Rose (2026)", "release_year": "2026"}},
+        details={"35322132": {"id": "35322132", "pic": url}},
+        poster=FAKE_POSTER,
+    )
+    store.upsert_movie(Movie(subject_id="99999999", title="仅已看", cover_url=""))
+    logs = []
+    engine = SyncEngine(cfg, store, http, DoubanService(cfg, store, http),
+                        DummyRenderer(), log=logs.append)
+    outcome = engine.run(mode="local")
+
+    assert outcome.ok
+    assert outcome.report.posters_downloaded == 1
+    assert store.get_movie("35322132").cover_url == url.replace(".jpg", ".webp")
+    poster = cfg.section("storage")["poster_dir"] + "/35322132.webp"
+    with open(poster, "rb") as f:
+        assert f.read() == FAKE_POSTER
+    # local_only 不应为历史无海报的非本地影片触发详情请求
+    assert ("detail", "99999999") not in http.calls
+    assert "阶段完成: 海报补齐" in "\n".join(logs)
+    assert "海报落盘: 35322132" in capsys.readouterr().out
+    assert "海报补齐" in outcome.report.stages
+
+
+def test_poster_download_failure_is_reported(cfg, store, fake_http):
+    """海报下载失败要写进 report.errors / poster_errors，不再静默吞掉。"""
+    url = "https://img3.doubanio.com/view/photo/s_ratio_poster/public/p1.webp"
+    store.upsert_movie(Movie(subject_id="42", title="无图", cover_url=url))
+    http = fake_http(poster=b"<!DOCTYPE html><html>rate limited</html>")
+    report = SyncReport()
+    DoubanService(cfg, store, http).sync_posters(report)
+    assert report.posters_downloaded == 0
+    assert any("42" in e and "海报下载失败" in e for e in report.poster_errors)
+    assert any("42" in e for e in report.errors)
+
+
+def test_detail_failure_short_circuits_retries(cfg, store, fake_http):
+    """同一影片详情持续失败时，短期负缓存避免每次同步重复退避。"""
+    store.upsert_movie(Movie(subject_id="1302047", title="切肤之爱", cover_url=""))
+    http = fake_http(details={})
+    svc = DoubanService(cfg, store, http)
+    r1, r2 = SyncReport(), SyncReport()
+    svc.sync_posters(r1)
+    svc.sync_posters(r2)
+    assert http.calls.count(("detail", "1302047")) == 1
+    assert r2.poster_errors

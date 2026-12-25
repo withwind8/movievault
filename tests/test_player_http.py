@@ -406,15 +406,8 @@ def test_builtin_player_static_assets(player_server):
     assert status == 200 and headers["content-type"] == "application/wasm"
     assert body[:4] == b"\x00asm"
 
-    for name in ("jassub.bundle.js", "worker.bundle.js", "jassub-worker-modern.js", "jassub-worker.js"):
-        status, headers, _, body = c.req("GET", "/static/jassub/2.5.39/" + name, auth)
-        assert status == 200 and headers["content-type"].startswith("application/javascript"), name
-    for name in ("jassub-worker-modern.wasm", "jassub-worker.wasm"):
-        status, headers, _, body = c.req("GET", "/static/jassub/2.5.39/" + name, auth)
-        assert status == 200 and headers["content-type"] == "application/wasm" and body[:4] == b"\x00asm", name
-    for name in ("default.woff2", "noto-sans-sc.woff2", "noto-serif-sc.woff2"):
-        status, headers, _, body = c.req("GET", "/static/jassub/2.5.39/" + name, auth)
-        assert status == 200 and headers["content-type"] == "font/woff2" and body[:4] == b"wOF2", name
+    # JASSUB 已移除：不再下发该目录任何资源
+    assert c.req("GET", "/static/jassub/2.5.39/jassub.bundle.js", auth)[0] == 404
 
     for bad in ("/static/movi-player/0.4.1/../server.py",
                 "/static/movi-player/0.4.1/unknown.js",

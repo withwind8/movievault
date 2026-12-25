@@ -496,10 +496,8 @@ const playerEngineBtn = $('#playerEngine');
 const playerBuiltin = $('#playerBuiltin');
 const BUILTIN_JS = '/static/movi-player/0.4.1/element.slim.global.js';
 const BUILTIN_WASM = '/static/movi-player/0.4.1/movi.wasm';
-const JASSUB_BASE = '/static/jassub/2.5.39/';
 const BUILTIN_BUFFER_MB = 2; // 最小滑动缓冲窗口，单条 open-ended Range 长连接持续流式读取
 let builtinLoader = null;
-let jassubLoader = null;
 let builtinEl = null;
 let builtinSession = 0;
 let pendingSeek = null;
@@ -969,171 +967,10 @@ function loadBuiltinEngine(){
   }).catch(err => { builtinLoader = null; throw err; });
   return builtinLoader;
 }
-function loadJassub(){
-  if(window.JASSUB) return Promise.resolve(window.JASSUB);
-  if(jassubLoader) return jassubLoader;
-  jassubLoader = new Promise((resolve, reject) => {
-    const s = document.createElement('script');
-    s.type = 'module';
-    s.textContent = `import JASSUB from '${JASSUB_BASE}jassub.bundle.js'; window.JASSUB = JASSUB;`;
-    s.onload = () => resolve(window.JASSUB || null);
-    s.onerror = () => reject(new Error('jassub load failed'));
-    document.head.appendChild(s);
-  }).catch(err => { jassubLoader = null; throw err; });
-  return jassubLoader;
-}
-// 通过 movi-player 的 SubtitleRenderer 钩子，把内嵌 ASS/SSA 交给 libass-wasm 渲染
-// libass 要求 track 必须是合法的 SSA/ASS 文本（含 [Script Info]/[V4+ Styles]/[Events]），
-// 空字符串会导致 createTrackMem 失败、renderer 未就绪，进而每帧 _demandRender 崩溃。
-const ASS_EVENT_FORMAT = 'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n';
-const ASS_DEFAULT_HEADER = '[Script Info]\nScriptType: v4.00+\nPlayResX: 1920\nPlayResY: 1080\nWrapStyle: 0\nScaledBorderAndShadow: yes\n\n'
-  + '[V4+ Styles]\nFormat: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding\n'
-  + 'Style: Default,Noto Sans SC,36,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,1,2,20,20,20,1\n\n'
-  + '[Events]\n' + ASS_EVENT_FORMAT;
-function normalizeAssHeader(txt){
-  const s = String(txt || '').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
-  if(!/\[Script Info\]/i.test(s)) return ASS_DEFAULT_HEADER;
-  let out = s;
-  if(!/\[Events\]/i.test(out)) out += '\n[Events]\n' + ASS_EVENT_FORMAT;
-  else if(!/^Format:/im.test(out.slice(out.search(/\[Events\]/i)))) out = out.replace(/\[Events\]/i, '[Events]\n' + ASS_EVENT_FORMAT);
-  return out.endsWith('\n') ? out : out + '\n';
-}
-function createAssRenderer(){
-  let jassub = null, canvas = null, header = ASS_DEFAULT_HEADER, lines = [], seen = new Set();
-  let delay = 0, destroyed = false, isAss = false, ready = false, pending = false;
-  let lastFlush = 0, flushTimer = null, lastLineCount = 0;
-  const decode = data => (data instanceof Uint8Array) ? new TextDecoder('utf-8').decode(data) : String(data || '');
-  const setTrackSafe = async text => {
-    if(!ready || !jassub || !jassub.renderer) return false;
-    try{ await jassub.renderer.setTrack(text); return true; }
-    catch(e){
-      // 异常 ASS 头兜底为合法空 track，保证后续 manualRender 不会因缺 renderer 崩溃
-      try{ await jassub.renderer.setTrack(ASS_DEFAULT_HEADER); }catch(e2){}
-      return false;
-    }
-  };
-  const doFlush = () => {
-    flushTimer = null;
-    if(pending || destroyed || !ready || !jassub || !jassub.renderer || lines.length === lastLineCount) return;
-    lastFlush = Date.now();
-    pending = true;
-    setTrackSafe(header + lines.join('\n'))
-      .then(ok => { if(ok) lastLineCount = lines.length; })
-      .catch(() => {}).finally(() => { pending = false; });
-  };
-  const flush = () => {
-    if(destroyed || !ready || !jassub || !jassub.renderer || lines.length === lastLineCount) return;
-    const wait = 600 - (Date.now() - lastFlush);
-    if(wait <= 0 && !pending) doFlush();
-    else if(!flushTimer) flushTimer = setTimeout(doFlush, Math.max(0, wait));
-  };
-  return {
-    mount(container){
-      canvas = document.createElement('canvas');
-      canvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:6;';
-      container.appendChild(canvas);
-    },
-    async configure(track, extradata, fonts){
-      if(!track || !/^(ass|ssa)$/i.test(String(track.codec || ''))){ isAss = false; return; }
-      isAss = true;
-      header = normalizeAssHeader(extradata ? decode(extradata) : '');
-      lines = []; seen = new Set(); lastLineCount = 0;
-      if(ready && jassub && jassub.renderer){ jassub.timeOffset = delay; return; }
-      try{
-        const JASSUB = await loadJassub();
-        if(destroyed || !canvas || !JASSUB) return;
-        const fontsBase = JASSUB_BASE;
-        const inst = new JASSUB({
-          canvas, subContent: header,
-          workerUrl: fontsBase + 'worker.bundle.js',
-          wasmUrl: fontsBase + 'jassub-worker.wasm',
-          modernWasmUrl: fontsBase + 'jassub-worker-modern.wasm',
-          wasmWorkerUrl: fontsBase + 'jassub-worker.js',
-          modernWasmWorkerUrl: fontsBase + 'jassub-worker-modern.js',
-          defaultFont: 'Noto Sans SC',
-          queryFonts: 'local',
-          availableFonts: {
-            'noto sans sc': fontsBase + 'noto-sans-sc.woff2',
-            'microsoft yahei': fontsBase + 'noto-sans-sc.woff2',
-            '微软雅黑': fontsBase + 'noto-sans-sc.woff2',
-            'simhei': fontsBase + 'noto-sans-sc.woff2',
-            '黑体': fontsBase + 'noto-sans-sc.woff2',
-            'noto serif sc': fontsBase + 'noto-serif-sc.woff2',
-            'stkaiti': fontsBase + 'noto-serif-sc.woff2',
-            '华文楷体': fontsBase + 'noto-serif-sc.woff2',
-            'kaiti': fontsBase + 'noto-serif-sc.woff2',
-            '楷体': fontsBase + 'noto-serif-sc.woff2',
-            'simsun': fontsBase + 'noto-serif-sc.woff2',
-            '宋体': fontsBase + 'noto-serif-sc.woff2'
-          },
-          fonts: Array.isArray(fonts) ? fonts : []
-        });
-        await inst.ready;
-        if(destroyed || !inst.renderer){
-          try{ await inst.destroy(); }catch(e){}
-          ready = false; jassub = null; isAss = false;
-          return;
-        }
-        jassub = inst; ready = true; jassub.timeOffset = delay;
-        flush();
-      }catch(e){ ready = false; jassub = null; isAss = false; }
-    },
-    pushPacket(packet){
-      if(!isAss || !ready || !packet || !packet.data) return;
-      const txt = decode(packet.data);
-      if(!txt) return;
-      if(lines.length === 0 && /\[Script Info\]/i.test(txt)) header = normalizeAssHeader(txt);
-      for(const line of txt.split(/\r?\n/)){
-        if(/^(Dialogue|Comment):/i.test(line) && !seen.has(line)){
-          seen.add(line); lines.push(line);
-        }
-      }
-      flush();
-    },
-    render(mediaTime, videoWidth, videoHeight){
-      if(!isAss || !ready || !jassub || !jassub.renderer || !videoWidth || !videoHeight) return;
-      try{ jassub.manualRender({expectedDisplayTime: performance.now(), width: videoWidth, height: videoHeight, mediaTime}); }catch(e){}
-    },
-    setDelay(seconds){ delay = seconds; if(jassub) jassub.timeOffset = seconds; },
-    clear(){
-      lines = []; seen = new Set(); lastLineCount = 0;
-      if(ready && jassub && jassub.renderer) setTrackSafe(header);
-    },
-    destroy(){
-      destroyed = true; ready = false;
-      if(flushTimer){ clearTimeout(flushTimer); flushTimer = null; }
-      const inst = jassub; jassub = null;
-      if(inst) Promise.resolve(inst.destroy()).catch(()=>{});
-    }
-  };
-}
-// 仅内嵌 ASS/SSA 走 JASSUB；SRT/PGS/外置字幕交回播放器内置渲染。
-// 切换到其它字幕轨时保留 JASSUB 实例（仅清 track），避免反复加载 WASM 与字体。
-function syncAssRenderer(el){
-  if(!el || !el.player) return;
-  const active = el.player.trackManager ? el.player.trackManager.getActiveSubtitleTrack() : null;
-  const external = el.player._activeSubtitleLang || '';
-  const isAss = !external && active && /^(ass|ssa)$/i.test(String(active.codec || ''));
-  if(isAss){
-    if(!el._mvAssRenderer){
-      const cached = el._mvAssRendererCache;
-      el._mvAssRendererCache = null;
-      el.setSubtitleRenderer(cached || createAssRenderer());
-    }
-  }else if(el._mvAssRenderer){
-    const old = el._mvAssRenderer;
-    el._mvAssRenderer = null;
-    el.setSubtitleRenderer(null);
-    el._mvAssRendererCache = old;
-    old.clear();
-  }
-}
 function unmountBuiltin(){
   builtinSession++;
   if(builtinEl){
     if(builtinEl._mvLoadTimer) clearTimeout(builtinEl._mvLoadTimer);
-    if(builtinEl._mvAssRenderer){ try{ builtinEl._mvAssRenderer.destroy(); }catch(e){} builtinEl._mvAssRenderer = null; }
-    if(builtinEl._mvAssRendererCache){ try{ builtinEl._mvAssRendererCache.destroy(); }catch(e){} builtinEl._mvAssRendererCache = null; }
     try{ builtinEl.pause(); }catch(e){}
     try{ if(builtinEl.destroy) builtinEl.destroy(); }catch(e){}
     if(builtinEl.parentNode) builtinEl.parentNode.removeChild(builtinEl);
@@ -1247,10 +1084,8 @@ async function mountBuiltinPlayer(m, startAt){
     }, 20000);
     const onReady = () => {
       if(el._mvLoadTimer){ clearTimeout(el._mvLoadTimer); el._mvLoadTimer = null; }
-      syncAssRenderer(el);
     };
     el.addEventListener('loadedmetadata', onReady);
-    el.addEventListener('subtitleTrackChange', () => syncAssRenderer(el));
     el.addEventListener('timeupdate', e => {
       if(!currentMovie || currentMovie.subject_id !== m.subject_id) return;
       const now = Date.now();

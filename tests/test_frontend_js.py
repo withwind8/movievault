@@ -320,33 +320,8 @@ assert(__els['#syncWrap'].classList.contains('open'), 'sync menu opens');
   assert(tracks[0].getAttribute('src') === '/subtitles/42/0.vtt', 'external subtitle url');
   assert(__els['#playerVideo'].hidden === true && __els['#playerSub'].disabled === true, 'native hidden in builtin mode');
 
-  // ASS 渲染器：libass 需要合法非空 ASS 头，且 ready 后才允许 manualRender
-  const defHdr = normalizeAssHeader('');
-  assert(/\[Script Info\]/i.test(defHdr) && /\[V4\+ Styles\]/i.test(defHdr)
-    && /\[Events\]/i.test(defHdr) && /^Format:/im.test(defHdr), 'default ASS header valid');
-  const customHdr = normalizeAssHeader('[Script Info]\nScriptType: v4.00+\n[V4+ Styles]\nStyle: Zh,SimHei,36\n');
-  assert(customHdr.includes('Style: Zh,') && /\[Events\]/i.test(customHdr), 'custom ASS styles preserved');
-  let lastSubContent = '', manualCalls = 0, trackText = '';
-  window.JASSUB = class {
-    constructor(opts){
-      lastSubContent = opts.subContent;
-      this.ready = Promise.resolve();
-      this.renderer = { setTrack: async t => { trackText = t; } };
-    }
-    manualRender(){ manualCalls++; }
-    destroy(){}
-  };
-  const ar = createAssRenderer();
-  ar.mount({ appendChild(){} });
-  await ar.configure({ codec: 'ass' }, new TextEncoder().encode('[Script Info]\nScriptType: v4.00+\n[V4+ Styles]\nStyle: Zh,SimHei,36\n'));
-  assert(lastSubContent.includes('[Script Info]') && lastSubContent.includes('Style: Zh,'), 'JASSUB built with valid ASS header');
-  ar.pushPacket({ data: new TextEncoder().encode('Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,你好\n') });
-  ar.render(1.5, 1920, 1080);
-  assert(manualCalls === 1, 'manualRender only after ready');
-  await new Promise(r => setTimeout(r, 700));
-  assert(trackText.includes('Dialogue: 0,0:00:01.00'), 'ASS track updated with dialogue');
-  ar.destroy();
-  window.JASSUB = null;
+  // JASSUB 已移除：字幕全部交给播放器内置渲染，不加载外部 WASM 渲染器
+  assert(typeof createAssRenderer === 'undefined' && typeof loadJassub === 'undefined', 'no JASSUB renderer');
 
   __els['#playerEngine']._emit('click');
   assert(__els['#playerBuiltin'].children.length === 0, 'builtin unmounted when switched back');

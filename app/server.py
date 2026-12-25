@@ -63,22 +63,6 @@ _STATIC_ASSETS = {
             "LICENSE": "text/plain; charset=utf-8",
         },
     ),
-    "/static/jassub/2.5.39/": (
-        "jassub/2.5.39",
-        {
-            "jassub.bundle.js": "application/javascript; charset=utf-8",
-            "worker.bundle.js": "application/javascript; charset=utf-8",
-            "jassub-worker-modern.js": "application/javascript; charset=utf-8",
-            "jassub-worker.js": "application/javascript; charset=utf-8",
-            "jassub-worker-modern.wasm": "application/wasm",
-            "jassub-worker.wasm": "application/wasm",
-            "default.woff2": "font/woff2",
-            "noto-sans-sc.woff2": "font/woff2",
-            "noto-serif-sc.woff2": "font/woff2",
-            "LICENSE-JASSUB": "text/plain; charset=utf-8",
-            "OFL.txt": "text/plain; charset=utf-8",
-        },
-    ),
 }
 
 

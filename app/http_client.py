@@ -25,6 +25,7 @@ import urllib.request
 from typing import Any, Callable, Dict, List, Optional, TypeVar
 
 from .config import Config
+from .logutil import log as log_line
 
 T = TypeVar("T")
 
@@ -127,6 +128,7 @@ class DoubanHTTP:
 
     def _cooldown_if_needed(self) -> None:
         if self._empty_streak >= self.circuit_threshold:
+            log_line("net", f"触发豆瓣熔断冷却 {self.circuit_cooldown:.0f}s（连续空/限流 {self._empty_streak} 次）")
             self._sleep(self.circuit_cooldown)
             self._empty_streak = 0
 
@@ -147,14 +149,21 @@ class DoubanHTTP:
                 last_exc = exc
                 if exc.code in (403, 429):
                     self._empty_streak += 1
-                    self._sleep(self.backoff * (2 ** attempt) + random.uniform(0, self.jitter))
+                    wait = self.backoff * (2 ** attempt) + random.uniform(0, self.jitter)
+                    log_line("net", f"豆瓣限流 HTTP {exc.code}（第 {attempt + 1}/{self.retries} 次）: {url}，退避 {wait:.1f}s")
+                    self._sleep(wait)
                 elif exc.code >= 500:
-                    self._sleep(self.backoff * (2 ** attempt))
+                    wait = self.backoff * (2 ** attempt)
+                    log_line("net", f"豆瓣服务端 HTTP {exc.code}（第 {attempt + 1}/{self.retries} 次）: {url}，退避 {wait:.1f}s")
+                    self._sleep(wait)
                 else:
+                    log_line("net", f"豆瓣 HTTP {exc.code}: {url}")
                     raise FetchError(f"HTTP {exc.code}: {url}") from exc
             except Exception as exc:  # noqa: BLE001 - 超时/DNS/连接重置等
                 last_exc = exc
-                self._sleep(self.backoff * (2 ** attempt) + random.uniform(0, self.jitter))
+                wait = self.backoff * (2 ** attempt) + random.uniform(0, self.jitter)
+                log_line("net", f"豆瓣请求异常（第 {attempt + 1}/{self.retries} 次）: {url} -> {exc!r}，退避 {wait:.1f}s")
+                self._sleep(wait)
         raise FetchError(f"请求失败({self.retries}次): {url} -> {last_exc!r}")
 
     def get_json(self, url: str, kind: str = "mobile") -> Optional[Any]:
