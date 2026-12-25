@@ -132,14 +132,21 @@ class DoubanHTTP:
             self._sleep(self.circuit_cooldown)
             self._empty_streak = 0
 
-    def request_bytes(self, url: str, kind: str = "mobile", extra_headers: Optional[Dict[str, str]] = None) -> bytes:
-        """带退避的原始字节请求；403/429 视为限流，持续失败抛 FetchError。"""
+    def request_bytes(self, url: str, kind: str = "mobile",
+                      extra_headers: Optional[Dict[str, str]] = None,
+                      *, respect_circuit: bool = True) -> bytes:
+        """带退避的原始字节请求；403/429 视为限流，持续失败抛 FetchError。
+
+        一次请求内的多次重试只算一次熔断计数，避免单个 403 触发 60s 全局冷却；
+        图片 CDN 下载不参与 API 熔断，防止详情接口被限流时拖累海报下载。
+        """
         headers = self._headers(kind)
         if extra_headers:
             headers.update(extra_headers)
         last_exc: Optional[Exception] = None
         for attempt in range(self.retries):
-            self._cooldown_if_needed()
+            if respect_circuit:
+                self._cooldown_if_needed()
             self._pace()
             try:
                 req = urllib.request.Request(url, headers=headers)
@@ -148,7 +155,6 @@ class DoubanHTTP:
             except urllib.error.HTTPError as exc:
                 last_exc = exc
                 if exc.code in (403, 429):
-                    self._empty_streak += 1
                     wait = self.backoff * (2 ** attempt) + random.uniform(0, self.jitter)
                     log_line("net", f"豆瓣限流 HTTP {exc.code}（第 {attempt + 1}/{self.retries} 次）: {url}，退避 {wait:.1f}s")
                     self._sleep(wait)
@@ -164,6 +170,8 @@ class DoubanHTTP:
                 wait = self.backoff * (2 ** attempt) + random.uniform(0, self.jitter)
                 log_line("net", f"豆瓣请求异常（第 {attempt + 1}/{self.retries} 次）: {url} -> {exc!r}，退避 {wait:.1f}s")
                 self._sleep(wait)
+        if respect_circuit:
+            self._empty_streak += 1
         raise FetchError(f"请求失败({self.retries}次): {url} -> {last_exc!r}")
 
     def get_json(self, url: str, kind: str = "mobile") -> Optional[Any]:
@@ -229,7 +237,7 @@ class DoubanHTTP:
         若不校验内容类型，就会把几十 KB 的 HTML 误当成 .webp 落盘。
         """
         try:
-            data = self.request_bytes(url, "desktop")
+            data = self.request_bytes(url, "desktop", respect_circuit=False)
         except FetchError:
             return None
         return data if is_image_bytes(data) else None

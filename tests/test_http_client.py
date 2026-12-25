@@ -2,8 +2,11 @@
 from __future__ import annotations
 
 import json
+import urllib.error
 
 import pytest
+
+from conftest import FAKE_POSTER
 
 from app.http_client import DoubanHTTP, FetchError
 
@@ -53,6 +56,36 @@ def test_abstract_checks_r_code(cfg, monkeypatch):
     assert http.abstract("1")["title"] == "好片"
     monkeypatch.setattr(http, "get_json", lambda u, k: {"r": 1})
     assert http.abstract("1") is None
+
+
+def test_single_403_request_counts_once_for_circuit(cfg, monkeypatch):
+    """同一次请求的 3 次 403 重试只记 1 次熔断，不会触发 60s 全局冷却。"""
+    slept = []
+    http = DoubanHTTP(cfg, sleep=slept.append)
+    http.circuit_cooldown = 60.0
+    def fake_urlopen(*a, **k):
+        raise urllib.error.HTTPError("https://x", 403, "Forbidden", {}, None)
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    with pytest.raises(FetchError):
+        http.request_bytes("https://x")
+    assert http._empty_streak == 1
+    assert not any(s >= 60.0 for s in slept)
+
+
+def test_poster_download_ignores_api_circuit(cfg, monkeypatch):
+    """海报 CDN 下载不受豆瓣 API 熔断冷却影响。"""
+    slept = []
+    http = DoubanHTTP(cfg, sleep=slept.append)
+    http.circuit_cooldown = 60.0
+    http._empty_streak = http.circuit_threshold
+    seen = {}
+    def fake_request_bytes(url, kind, extra_headers=None, *, respect_circuit=True):
+        seen["respect_circuit"] = respect_circuit
+        return FAKE_POSTER
+    monkeypatch.setattr(http, "request_bytes", fake_request_bytes)
+    assert http.poster_bytes("https://img3.doubanio.com/x.webp") == FAKE_POSTER
+    assert seen["respect_circuit"] is False
+    assert not any(s >= 60.0 for s in slept)
 
 
 def test_headers_ua_rotation(cfg):
