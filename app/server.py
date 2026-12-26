@@ -7,10 +7,12 @@
 - POST /api/logout               退出登录（清除 Cookie）
 - GET  /posters/{sid}.webp       海报文件（需登录）
 - GET  /api/status               同步状态与统计（需登录）
+- GET  /api/data-version         轻量数据摘要，供前端轮询变更（需登录）
 - GET  /api/movies               电影数据 JSON（需登录）
 - GET  /media/{sid}              影片文件流，支持 Range / HEAD / ?download=1（需登录）
 - GET  /static/movi-player/...   内置解码播放器静态资源（JS/WASM，需登录）
 - GET  /subtitles/{sid}/{n}.vtt  字幕（服务端转 WebVTT，需登录）
+- GET  /icon.svg 等               站点图标与 Web App Manifest（公开，登录页也需使用）
 - POST /api/sync                 手动触发同步（X-Api-Token 或已登录会话）
 - POST /api/notify               文件变化通知钩子（可选，靠 notify_token，免登录）
 - GET  /api/health               健康检查（公开，供容器健康探针使用）
@@ -65,6 +67,14 @@ _GZIP_CACHE_MAX = 12
 _SID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _SUB_RE = re.compile(r"^/subtitles/([A-Za-z0-9_-]{1,64})/(\d{1,3})\.vtt$")
 _STATIC_ROOT = Path(__file__).resolve().parent / "static"
+# 品牌图标与登录页共用，因此无需登录即可访问（不含任何私有数据）
+_PUBLIC_ICONS = {
+    "/icon.svg": ("image/svg+xml; charset=utf-8", "icon.svg"),
+    "/icon-192.png": ("image/png", "icon-192.png"),
+    "/icon-512.png": ("image/png", "icon-512.png"),
+    "/apple-touch-icon.png": ("image/png", "apple-touch-icon.png"),
+    "/favicon.ico": ("image/x-icon", "favicon.ico"),
+}
 _STATIC_ASSETS = {
     "/static/movi-player/0.4.1/": (
         "movi-player/0.4.1",
@@ -301,7 +311,13 @@ class WebServer:
             if path == "/login":
                 self._send_login(h)
                 return
-            # 登录校验：除登录页与健康检查外全部需要会话
+            if path in _PUBLIC_ICONS:
+                self._serve_icon(h, path)
+                return
+            if path == "/manifest.webmanifest":
+                self._serve_manifest(h)
+                return
+            # 登录校验：除登录页、图标与健康检查外全部需要会话
             if not self._is_logged_in(h):
                 if path in ("/", "/index.html"):
                     self._redirect(h, "/login?next=/")
@@ -339,11 +355,14 @@ class WebServer:
                 self._not_found(h)
             elif path == "/api/status":
                 self._json(h, 200, self.engine.status(), {"Cache-Control": "no-store"})
+            elif path == "/api/data-version":
+                # 轻量版本探测：仅返回数据摘要，前端据此决定是否拉取完整 /api/movies
+                self._json(h, 200, self.renderer.data_version(), {"Cache-Control": "no-store"})
             elif path == "/api/movies":
                 data = self.renderer.data_json().encode("utf-8")
                 self._send(h, 200, data, "application/json; charset=utf-8",
                            {"Cache-Control": "private, no-cache"},
-                           etag=self._digest_etag(data))
+                           etag=self.renderer.data_version()["etag"])
             elif path.startswith("/media/"):
                 self._serve_media(h, path, query)
             elif any(path.startswith(p) for p in _STATIC_ASSETS):
@@ -362,6 +381,38 @@ class WebServer:
                 self._json(h, 500, {"error": "internal error"})
             except ClientDisconnected:
                 pass
+
+    def _serve_icon(self, h: "BaseHTTPRequestHandler", path: str) -> None:
+        ctype, name = _PUBLIC_ICONS[path]
+        fp = _STATIC_ROOT / "icons" / name
+        if not fp.is_file():
+            self._not_found(h)
+            return
+        try:
+            data = fp.read_bytes()
+        except OSError:
+            self._not_found(h)
+            return
+        self._send(h, 200, data, ctype,
+                   {"Cache-Control": "public, max-age=604800"},
+                   etag=self._file_etag(fp.stat()))
+
+    def _serve_manifest(self, h: "BaseHTTPRequestHandler") -> None:
+        title = self.page_title
+        manifest = {
+            "name": title,
+            "short_name": title[:12],
+            "start_url": "/",
+            "scope": "/",
+            "display": "standalone",
+            "background_color": "#0e1014",
+            "theme_color": "#0e1014",
+            "icons": [
+                {"src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable"},
+                {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"},
+            ],
+        }
+        self._json(h, 200, manifest, {"Cache-Control": "public, max-age=3600"})
 
     def _redirect(self, h: "BaseHTTPRequestHandler", location: str) -> None:
         self._send(h, 302, b"", "text/plain", {"Location": location, "Cache-Control": "no-store"})
@@ -650,7 +701,9 @@ class WebServer:
 
 # 登录模板缺失时的最小兜底页（主模板见 app/templates/login.html）
 DEFAULT_LOGIN_HTML = """<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1"><title>登录</title></head>
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>登录</title>
+<link rel="icon" type="image/svg+xml" href="/icon.svg">
+<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png"></head>
 <body><h1>请登录</h1><form id="f"><input id="p" type="password" autocomplete="current-password">
 <button type="submit">登录</button><p id="e"></p></form><script>
 document.getElementById('f').addEventListener('submit', async e => {

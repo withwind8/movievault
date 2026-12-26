@@ -21,7 +21,8 @@ def template(tmp_path, monkeypatch):
     tpl = tmp_path / "index.html"
     tpl.write_text(
         "<title>__PAGE_TITLE__</title><h1>__PAGE_SUBTITLE__</h1>"
-        "<script>const AUTH_ENABLED = __AUTH_ENABLED__;\nconst MOVIES = __MOVIES_JSON__;</script>",
+        "<script>const AUTH_ENABLED = __AUTH_ENABLED__;\nconst MOVIES = __MOVIES_JSON__;\n"
+        "const APP_VERSION = __APP_VERSION__;\nlet dataVersion = __DATA_VERSION__;</script>",
         encoding="utf-8",
     )
     monkeypatch.setenv("MOVIEVAULT_TEMPLATE", str(tpl))
@@ -45,6 +46,8 @@ def test_render_injects_data_and_text(cfg, store, template):
     assert data[0]["title"] == "测试电影"
     assert data[0]["cover"] == "/posters/1.webp"
     assert data[0]["local"] is True
+    assert 'const APP_VERSION = ' in html and 'let dataVersion = ' in html
+    assert '__APP_VERSION__' not in html and '__DATA_VERSION__' not in html
 
 
 def test_render_uses_local_poster_only(cfg, store, template):
@@ -224,3 +227,72 @@ def test_atomic_render_and_lazy_renderer(cfg, store, template):
     store.upsert_movie(Movie(subject_id="1", title="新片"))
     store.upsert_local_file(LocalFile(path="a.mp4", subject_id="1"))
     assert json.loads(lazy.data_json())[0]["cover"] == "/posters/1.webp"
+
+
+def test_data_version_and_public_icons(cfg, store, template):
+    """轻量数据版本与 /api/movies ETag 一致，图标与 manifest 免登录可访问。"""
+    from app.douban_service import DoubanService
+    from app.http_client import DoubanHTTP
+    from app import __version__
+
+    store.upsert_movie(Movie(subject_id="1", title="测试电影"))
+    store.upsert_local_file(LocalFile(path="a.mp4", subject_id="1"))
+    renderer = make_renderer(cfg, store, template)
+    html = renderer.render().read_text(encoding="utf-8")
+    assert json.loads(html.split("const APP_VERSION = ", 1)[1].split(";", 1)[0]) == __version__
+    injected_version = json.loads(html.split("let dataVersion = ", 1)[1].split(";", 1)[0])
+
+    http = DoubanHTTP(cfg, sleep=lambda _: None)
+    engine = SyncEngine(cfg, store, http, DoubanService(cfg, store, http), renderer)
+    cfg.section("auth")["password"] = "pw"
+    server = WebServer(cfg, engine, renderer)
+    server.port = 0
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    for _ in range(100):
+        if server._httpd is not None:
+            break
+        time.sleep(0.02)
+    port = server._httpd.server_address[1]
+    base = f"http://127.0.0.1:{port}"
+    try:
+        # 图标与 manifest 无需登录，保证登录页与主页面图标一致
+        for path, expect in (("/icon.svg", b"<svg"), ("/favicon.ico", b"\x00\x00"),
+                             ("/apple-touch-icon.png", b"\x89PNG"), ("/icon-192.png", b"\x89PNG"),
+                             ("/icon-512.png", b"\x89PNG")):
+            resp = urllib.request.urlopen(base + path)
+            assert resp.status == 200
+            assert resp.read().startswith(expect)
+        manifest = json.loads(urllib.request.urlopen(base + "/manifest.webmanifest").read())
+        assert manifest["display"] == "standalone"
+        assert manifest["icons"][0]["src"] == "/icon-192.png"
+        assert manifest["short_name"] == "测试片库"
+        # 未登录访问数据接口应 401
+        try:
+            urllib.request.urlopen(base + "/api/data-version")
+            assert False, "应返回 401"
+        except urllib.error.HTTPError as e:
+            assert e.code == 401
+
+        # 登录并校验版本摘要与 ETag 一致
+        req = urllib.request.Request(base + "/api/login", data=b'{"password":"pw"}',
+                                     headers={"Content-Type": "application/json"}, method="POST")
+        cookie = urllib.request.urlopen(req).headers.get("Set-Cookie", "").split(";", 1)[0]
+        hdrs = {"Cookie": cookie}
+        vresp = urllib.request.urlopen(urllib.request.Request(base + "/api/data-version", headers=hdrs))
+        ver = json.loads(vresp.read())
+        assert ver["etag"] == injected_version and ver["count"] == 1
+        assert vresp.headers.get("Cache-Control") == "no-store"
+        mresp = urllib.request.urlopen(urllib.request.Request(base + "/api/movies", headers=hdrs))
+        assert mresp.headers.get("ETag") == ver["etag"]
+        assert json.loads(mresp.read())[0]["title"] == "测试电影"
+
+        # 数据变化后版本摘要随之变化（render 刷新缓存）
+        store.upsert_movie(Movie(subject_id="2", title="新增电影"))
+        store.upsert_local_file(LocalFile(path="b.mp4", subject_id="2"))
+        renderer.render()
+        changed = json.loads(urllib.request.urlopen(
+            urllib.request.Request(base + "/api/data-version", headers=hdrs)).read())
+        assert changed["etag"] != ver["etag"] and changed["count"] == 2
+    finally:
+        server.shutdown()

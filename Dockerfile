@@ -17,9 +17,13 @@ RUN pip install --no-cache-dir --prefix=/install -r requirements.txt \
 # -----------------------------------------------------------------------------
 FROM python:3.11-slim AS runtime
 
+# 构建版本由 CI 注入（形如 v0.0.0+29-54f5eae / v1.0.0），运行时用于页面与 Server 头
+ARG MOVIEVAULT_VERSION=unreleased
+
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
-    TZ=Asia/Shanghai
+    TZ=Asia/Shanghai \
+    MOVIEVAULT_VERSION=${MOVIEVAULT_VERSION}
 
 # 复制构建好的依赖
 COPY --from=builder /install /usr/local

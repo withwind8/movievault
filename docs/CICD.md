@@ -18,6 +18,18 @@
 
 权限：`contents: read`、`packages: write`。`GITHUB_TOKEN` 由 Actions 自动提供。
 
+### 构建版本规则
+
+由 [scripts/version.sh](../scripts/version.sh) 计算，CI 在构建镜像时通过 `MOVIEVAULT_VERSION` 注入（页面右上角「退出登录」下方与 HTTP `Server` 头展示，同时写入 OCI `org.opencontainers.image.version` 标签）：
+
+| 场景 | 应用版本 | 镜像标签 |
+| --- | --- | --- |
+| 当前 commit 打有 `v*` 版本标签 | 标签本身（忽略 `+` 及后续信息，例如 `v1.0.0`） | `v1.0.0` |
+| 最近一个版本为 `v1.0.0`，其后新增 3 个 commit | `v1.0.0+3-<7位短SHA>` | `v1.0.0-3-<7位短SHA>` |
+| 首次发布前（尚无任何 `v*` 标签） | `v0.0.0+<从最初到当前的总commit数>-<7位短SHA>` | `v0.0.0-<总commit数>-<7位短SHA>` |
+
+Docker 镜像标签不允许 `+`，因此镜像标签将 `+` 替换为 `-`；应用版本、OCI 标签与界面显示仍保留 `+` 形式。版本标签打在某个 commit 上时，该 commit 对应的版本就是标签本身（忽略 `+` 及后续信息）。本地开发未注入版本时显示 `unreleased`。
+
 ### 镜像标签
 
 | 标签 | 触发条件 |
@@ -26,6 +38,7 @@
 | `master` / `main` | 对应分支推送 |
 | `sha-<commit>` | 每次非 PR 构建 |
 | `<version>` / `<major>.<minor>` | `v*` 语义化版本标签 |
+| `<prev>-<x>-<short-sha>` 或 `<version>` | 按上述构建版本规则，每次非 PR 构建（Docker tag 将 `+` 替换为 `-`） |
 | `<DOCKERHUB_USER>/movievault` | 配置 Docker Hub Secrets 时同步推送 |
 
 ## 三、发布流程
@@ -36,7 +49,7 @@
 2. 提交并推送到默认分支，等待 CI `Pytest + Coverage` 与 `Build & Push Image` 全部 success。
 3. 从 GHCR 获取 `latest` 的 manifest digest；生产环境按 digest 拉取并固定版本，避免漂移。
 4. 部署时如需经镜像加速站拉取，须校验拉取到的 digest 与 GHCR 官方一致，再打官方标签启动容器。
-5. 检查容器健康状态、同步日志与端到端访问；更新 [CHANGELOG.md](../CHANGELOG.md) 与 [CHANGELOG.en.md](../CHANGELOG.en.md)。
+5. 检查容器健康状态、同步日志、页面版本显示与端到端访问；在 `v*` 标签发布后更新 [CHANGELOG.md](../CHANGELOG.md) 与 [CHANGELOG.en.md](../CHANGELOG.en.md)，把 `[Unreleased]` 内容归入对应版本小节。
 
 ## 四、本机构建（备选）
 

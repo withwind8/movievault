@@ -18,6 +18,18 @@
 
 Permissions: `contents: read`, `packages: write`; `GITHUB_TOKEN` is provided automatically.
 
+### Build Version Rules
+
+Computed by [scripts/version.sh](../../scripts/version.sh) and injected into the image at build time via `MOVIEVAULT_VERSION` (shown below "Log out" in the UI and in the HTTP `Server` header, also recorded as the OCI `org.opencontainers.image.version` label):
+
+| Scenario | Application version | Image tag |
+| --- | --- | --- |
+| Current commit carries a `v*` release tag | The tag itself (ignoring `+` and anything after, e.g. `v1.0.0`) | `v1.0.0` |
+| Previous version is `v1.0.0`, 3 commits since | `v1.0.0+3-<7-char-short-sha>` | `v1.0.0-3-<7-char-short-sha>` |
+| Before the first release (no `v*` tag yet) | `v0.0.0+<total commits from initial commit to HEAD>-<7-char-short-sha>` | `v0.0.0-<total commits>-<7-char-short-sha>` |
+
+Docker image tags cannot contain `+`, so the tag replaces `+` with `-`; the application version, OCI label and UI keep the `+` form. When a version tag points at the current commit, that commit's version is the tag itself (ignoring `+` and after). Local development without an injected version shows `unreleased`.
+
 ### Image Tags
 
 | Tag | Trigger |
@@ -26,6 +38,7 @@ Permissions: `contents: read`, `packages: write`; `GITHUB_TOKEN` is provided aut
 | `master` / `main` | Branch push |
 | `sha-<commit>` | Every non-PR build |
 | `<version>` / `<major>.<minor>` | `v*` semantic version tag |
+| `<prev>-<x>-<short-sha>` or `<version>` | Every non-PR build per the version rules above (`+` replaced by `-` for Docker) |
 | `<DOCKERHUB_USER>/movievault` | When Docker Hub secrets are configured |
 
 ## 3. Release Procedure
@@ -36,7 +49,7 @@ With features frozen:
 2. Commit and push to the default branch; wait for both `Pytest + Coverage` and `Build & Push Image` to succeed.
 3. Read the `latest` manifest digest from GHCR; production deployments should pin by digest to prevent drift.
 4. When pulling through a registry mirror, verify the pulled digest matches the official GHCR digest before tagging and starting the container.
-5. Check container health, sync logs and end-to-end access; update [CHANGELOG.md](../../CHANGELOG.md) and [CHANGELOG.en.md](../../CHANGELOG.en.md).
+5. Check container health, sync logs, the displayed build version and end-to-end access; after publishing a `v*` tag, move `[Unreleased]` entries into the corresponding version section in [CHANGELOG.md](../../CHANGELOG.md) and [CHANGELOG.en.md](../../CHANGELOG.en.md).
 
 ## 4. Local Build (Optional)
 

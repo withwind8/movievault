@@ -130,13 +130,18 @@ const __doc = {
   _emit(type, evt){ for(const fn of (this._listeners[type] || [])) fn(evt); },
 };
 globalThis.document = __doc;
-globalThis.window = { scrollY: 0, innerWidth: 1200, innerHeight: 800, addEventListener(){} };
+globalThis.window = { scrollY: 0, innerWidth: 1200, innerHeight: 800, ontouchstart: null, addEventListener(){} };
 globalThis.requestAnimationFrame = f => { f(); return 0; };
 globalThis.getComputedStyle = () => ({ columnGap: '16px', rowGap: '16px' });
 globalThis.IntersectionObserver = class { constructor(cb){ this.cb = cb; } observe(){} disconnect(){} };
 globalThis.__fetchCalls = [];
+globalThis.__versionState = { etag: '"etag-v1"', movies: null };
 globalThis.fetch = (url, opts) => {
   __fetchCalls.push({url, opts});
+  if(url === '/api/data-version') return Promise.resolve({ ok: true, status: 200,
+    json: () => Promise.resolve({ etag: __versionState.etag, count: (__versionState.movies || MOVIES).length }) });
+  if(url === '/api/movies') return Promise.resolve({ ok: true, status: 200,
+    json: () => Promise.resolve(__versionState.movies || MOVIES) });
   return Promise.resolve({ ok: true, status: 200,
     json: () => Promise.resolve({ local_added: ['a.mp4'], posters_downloaded: 1, errors: [] }) });
 };
@@ -305,10 +310,59 @@ assert(__els['#syncWrap'].classList.contains('open'), 'sync menu opens');
   __els['#syncMenu']._emit('click', { target: {
     closest: sel => (sel === 'button[data-mode]' ? { getAttribute: k => (k === 'data-mode' ? 'local' : null) } : null)
   }});
-  await new Promise(r => setTimeout(r, 10));
-  assert(__fetchCalls.length === 1 && __fetchCalls[0].url === '/api/sync', 'sync api called');
+  await new Promise(r => setTimeout(r, 20));
+  assert(__fetchCalls[0].url === '/api/sync', 'sync api called');
   assert(JSON.parse(__fetchCalls[0].opts.body).mode === 'local', 'sync mode sent');
+  assert(__fetchCalls.some(c => c.url === '/api/data-version'), 'sync refreshes data in place');
   assert(__els['#pageToast'].textContent.includes('本地新增1'), 'sync summary toast');
+
+  // 构建版本显示在退出登录下方（CI 注入）
+  assert(__els['#appVersion'].textContent === 'v0.0.0+29-54f5eae', 'build version shown');
+  assert(__els['#appVersion'].title.includes('v0.0.0+29-54f5eae'), 'build version tooltip');
+
+  // 手动刷新：版本未变时只请求轻量摘要
+  __fetchCalls.length = 0;
+  __els['#refreshBtn']._emit('click');
+  await new Promise(r => setTimeout(r, 10));
+  assert(__fetchCalls.length === 1 && __fetchCalls[0].url === '/api/data-version', 'unchanged refresh only polls version');
+  assert(__els['#pageToast'].textContent.includes('数据已是最新'), 'unchanged toast');
+
+  // 后端数据变更：手动/自动刷新原地更新列表，保留筛选与状态，不重载页面
+  const beforeReload = location.reload;
+  let reloaded = false;
+  location.reload = () => { reloaded = true; };
+  const newMovies = MOVIES.concat([{
+    subject_id: '99', title: '新增影片', original_title: '', year: 2025,
+    rating: 9.2, genres: ['科幻'], countries: ['中国'], languages: ['中文'],
+    directors: [], actors: [], duration: '', cover: '', query_cn: '', query_en: '',
+    local: false, watched: false, folders: [], subtitles: [],
+  }]);
+  __versionState.etag = '"etag-v2"';
+  __versionState.movies = newMovies;
+  state.watch = 'yes'; render();
+  __fetchCalls.length = 0;
+  __els['#refreshBtn']._emit('click');
+  await new Promise(r => setTimeout(r, 10));
+  assert(MOVIES.length === 3 && dataVersion === '"etag-v2"', 'movies updated in place');
+  assert(__fetchCalls.map(c => c.url).join(',') === '/api/data-version,/api/movies', 'full data fetched only on change');
+  assert(!reloaded, 'no page reload');
+  assert(state.watch === 'yes' && __els['#statTotal'].textContent === 3, 'filter state preserved and stats updated');
+  assert(fdefs.rating.opts.some(o => o.value === '9'), 'filter options rebuilt');
+  assert(__els['#pageToast'].textContent.includes('已更新数据'), 'update toast');
+  state.watch = ''; render();
+
+  // 移动端下拉刷新：顶部下拉超过阈值触发刷新
+  __fetchCalls.length = 0;
+  __versionState.etag = '"etag-v3"';
+  __versionState.movies = newMovies;
+  document._emit('touchstart', { touches: [{ clientY: 10 }], target: { closest: () => null } });
+  document._emit('touchmove', { touches: [{ clientY: 100 }], cancelable: true, preventDefault(){} });
+  assert(__els['#ptrText'].textContent === '释放刷新' && parseInt(__els['#ptr'].style.height) > 0, 'pull indicator shown');
+  document._emit('touchend', {});
+  await new Promise(r => setTimeout(r, 10));
+  assert(__fetchCalls.some(c => c.url === '/api/data-version'), 'pull to refresh triggered');
+  assert(dataVersion === '"etag-v3"', 'pull to refresh updated version');
+  location.reload = beforeReload;
 
   // 播放器内核可选：默认原生，不记住偏好，可切换内置解码器再切回
   assert(__els['#playerEngine'].textContent === '原生', 'default native engine');
@@ -360,7 +414,9 @@ def test_frontend_player_flow():
     html = (tpl.replace("__MOVIES_JSON__", payload)
                .replace("__PAGE_TITLE__", "测试片库")
                .replace("__PAGE_SUBTITLE__", "副标题")
-               .replace("__AUTH_ENABLED__", "1"))
+               .replace("__AUTH_ENABLED__", "1")
+               .replace("__APP_VERSION__", '"v0.0.0+29-54f5eae"')
+               .replace("__DATA_VERSION__", '"\\"etag-v1\\""'))
     js = html.split("<script>", 1)[1].split("</script>", 1)[0]
     script = PRELUDE + "\n" + js + "\n" + POSTLUDE
     fd, path = tempfile.mkstemp(suffix=".js")
@@ -386,12 +442,15 @@ def test_frontend_auth_disabled_hides_logout():
     html = (tpl.replace("__MOVIES_JSON__", payload)
                .replace("__PAGE_TITLE__", "测试片库")
                .replace("__PAGE_SUBTITLE__", "副标题")
-               .replace("__AUTH_ENABLED__", "0"))
+               .replace("__AUTH_ENABLED__", "0")
+               .replace("__APP_VERSION__", '"unreleased"')
+               .replace("__DATA_VERSION__", '"\\"etag-v1\\""'))
     js = html.split("<script>", 1)[1].split("</script>", 1)[0]
     tail = "function assert(c,m){ if(!c){ console.error('ASSERT FAILED:', m); process.exit(1); } }\n" \
            "assert(__els['#logoutBtn'].hidden === true, 'logout hidden when auth disabled');\n" \
            "assert(__els['#syncWrap'].hidden === true, 'sync hidden when auth disabled');\n" \
-           "console.log('FRONTEND_JS_OK');\n"
+           "console.log('FRONTEND_JS_OK');\n" \
+           "process.exit(0);\n"
     fd, path = tempfile.mkstemp(suffix=".js")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:

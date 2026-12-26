@@ -101,7 +101,7 @@ def cmd_init_config() -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="movievault", description=f"MovieVault v{__version__}")
+    parser = argparse.ArgumentParser(prog="movievault", description=f"MovieVault {__version__}")
     parser.add_argument("--config", help="配置文件路径（默认 config.yaml，可用 MOVIEVAULT_CONFIG）")
     sub = parser.add_subparsers(dest="command")
     sub.add_parser("serve", help="启动 Web 服务 + 定时调度")

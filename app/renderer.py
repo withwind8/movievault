@@ -6,12 +6,16 @@
 """
 from __future__ import annotations
 
+import hashlib
 import html
 import json
 import os
+import threading
+import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
+from . import __version__
 from .config import Config
 from .db import Store
 from .media import list_subtitles, safe_local_path
@@ -65,6 +69,31 @@ class Renderer:
             nick = str(cfg.section("douban").get("nickname", "") or "")
             tail = f"豆瓣「{nick}」观影记录" if nick else "豆瓣观影记录"
             self.page_subtitle = f"本地收藏 + {tail} · 浏览 · 筛选 · 发现你的下一部好电影"
+        # 数据 JSON 短时缓存：前端轮询版本时避免每次全量扫描海报目录与字幕目录；
+        # 同步结束会调用 render() 立即刷新缓存，保证变更及时可见。
+        self._data_lock = threading.Lock()
+        self._data_cache: Optional[Tuple[float, str, str, int]] = None
+        self._data_ttl = 2.0
+
+    @staticmethod
+    def _etag(data: str) -> str:
+        return '"' + hashlib.blake2b(data.encode("utf-8"), digest_size=10).hexdigest() + '"'
+
+    def _build_data(self) -> Tuple[str, str, int]:
+        rows = self.movies()
+        data = json.dumps(rows, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
+        return data, self._etag(data), len(rows)
+
+    def _cached_data(self, *, force: bool = False) -> Tuple[str, str, int]:
+        now = time.monotonic()
+        with self._data_lock:
+            cache = self._data_cache
+            if cache is not None and not force and now - cache[0] < self._data_ttl:
+                return cache[1], cache[2], cache[3]
+        built = self._build_data()
+        with self._data_lock:
+            self._data_cache = (time.monotonic(), *built)
+        return built
 
     def movies(self) -> List[Dict[str, Any]]:
         """生成前端电影数据；海报 URL 指向本地文件，并附带字幕清单。"""
@@ -117,13 +146,14 @@ class Renderer:
         return [_slim(m) for m in rows]
 
     def render(self) -> Path:
-        data = self.movies()
+        payload, etag, _ = self._cached_data(force=True)
         tpl = self.template_path.read_text(encoding="utf-8")
-        payload = json.dumps(data, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
         out = tpl.replace("__MOVIES_JSON__", payload)
         out = out.replace("__PAGE_TITLE__", html.escape(self.page_title))
         out = out.replace("__PAGE_SUBTITLE__", html.escape(self.page_subtitle))
         out = out.replace("__AUTH_ENABLED__", "1" if self.auth_enabled else "0")
+        out = out.replace("__APP_VERSION__", json.dumps(__version__))
+        out = out.replace("__DATA_VERSION__", json.dumps(etag))
         self.output_path.parent.mkdir(parents=True, exist_ok=True)
         # 原子替换：Web 线程随时可能读取 index.html，避免读到半写入内容
         tmp = self.output_path.with_name(self.output_path.name + ".tmp")
@@ -133,7 +163,12 @@ class Renderer:
 
     def data_json(self) -> str:
         """供 /api/movies 使用的 JSON 字符串。"""
-        return json.dumps(self.movies(), ensure_ascii=False, separators=(",", ":"))
+        return self._cached_data()[0]
+
+    def data_version(self) -> Dict[str, Any]:
+        """轻量数据版本：供前端轮询判断是否需要重新拉取完整列表。"""
+        _, etag, count = self._cached_data()
+        return {"etag": etag, "count": count}
 
 
 class LazyRenderer:
@@ -161,6 +196,9 @@ class LazyRenderer:
 
     def data_json(self) -> str:
         return self._get().data_json()
+
+    def data_version(self) -> Dict[str, Any]:
+        return self._get().data_version()
 
     @property
     def output_path(self) -> Path:

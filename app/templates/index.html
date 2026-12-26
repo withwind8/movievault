@@ -4,8 +4,15 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>__PAGE_TITLE__</title>
-<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop stop-color='%23f4cf72'/%3E%3Cstop offset='1' stop-color='%23c98f1f'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='15' fill='url(%23g)'/%3E%3Crect x='12' y='18' width='40' height='29' rx='5' fill='%231a1300'/%3E%3Cpath d='M27 24.5l13 8-13 8z' fill='%23f4cf72'/%3E%3Crect x='12' y='18' width='40' height='6' rx='3' fill='%23f4cf72' opacity='.55'/%3E%3C/svg%3E">
-<link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='15' fill='%23e8b339'/%3E%3Crect x='12' y='18' width='40' height='29' rx='5' fill='%231a1300'/%3E%3Cpath d='M27 24.5l13 8-13 8z' fill='%23f4cf72'/%3E%3C/svg%3E">
+<meta name="theme-color" content="#0e1014">
+<meta name="application-name" content="__PAGE_TITLE__">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="__PAGE_TITLE__">
+<link rel="icon" type="image/svg+xml" href="/icon.svg">
+<link rel="alternate icon" href="/favicon.ico" sizes="any">
+<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+<link rel="manifest" href="/manifest.webmanifest">
 <style>
   :root{
     --bg:#0e1014; --bg2:#15181f; --card:#1a1e27; --card-h:#222734;
@@ -26,7 +33,14 @@
 
   header{padding:44px 0 26px;position:relative}
   .brand-row{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
-  .header-actions{display:flex;align-items:center;gap:8px;margin-top:6px;flex:none}
+  .header-actions{position:relative;display:flex;flex-direction:column;align-items:flex-end;margin-top:6px;flex:none}
+  .header-action-row{display:flex;align-items:center;gap:8px}
+  /* 构建版本绝对定位在退出登录下方右侧，不撑高头部、不引起其它界面变动 */
+  .app-version{
+    position:absolute;top:calc(100% + 2px);right:0;
+    font-size:10px;line-height:1.3;color:#5f6774;white-space:nowrap;
+    max-width:46vw;overflow:hidden;text-overflow:ellipsis;user-select:text;
+  }
   .sync-wrap{position:relative}
   .sync-wrap[hidden]{display:none}
   .sync-btn,.logout-btn{
@@ -54,11 +68,17 @@
   }
   .page-toast.show{opacity:1;transform:none}
   .page-toast.err{border-color:rgba(224,90,90,.6)}
+  /* 移动端下拉刷新提示条（高度由 JS 控制，默认 0，不影响布局） */
+  .ptr{
+    position:fixed;top:0;left:0;right:0;z-index:150;height:0;overflow:hidden;
+    display:flex;align-items:center;justify-content:center;gap:8px;
+    background:var(--bg2);border-bottom:1px solid var(--line);
+    color:var(--accent);font-size:12px;transition:height .2s;
+  }
   .brand{display:flex;align-items:center;gap:14px}
   .brand-mark{
     width:46px;height:46px;border-radius:13px;flex:none;
-    background:linear-gradient(135deg,var(--accent),#c98f1f);
-    display:flex;align-items:center;justify-content:center;font-size:24px;color:#1a1300;
+    background:url('/icon.svg') center/contain no-repeat;
     box-shadow:0 6px 18px rgba(232,179,57,.3);
   }
   h1{font-size:30px;font-weight:750;letter-spacing:-.5px}
@@ -146,8 +166,15 @@
   .chip.show{display:inline-flex}
   .chip:hover{background:rgba(232,179,57,.22)}
   .toolrow{display:flex;justify-content:space-between;align-items:center;margin-top:12px;gap:12px;flex-wrap:wrap}
+  .result-bar{display:flex;align-items:center;gap:10px}
   .result-info{color:var(--muted);font-size:13px}
   .result-info b{color:var(--text)}
+  .refresh-btn{
+    background:none;border:1px solid var(--line);color:var(--muted);
+    padding:4px 10px;border-radius:8px;font-size:12px;cursor:pointer;transition:.2s;white-space:nowrap;
+  }
+  .refresh-btn:hover{color:var(--accent);border-color:rgba(232,179,57,.45)}
+  .refresh-btn.busy{color:var(--accent);cursor:wait;opacity:.7}
   .sorts{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
   .sort-label{font-size:12px;color:var(--muted);margin-right:4px}
   .sort-btn{
@@ -353,7 +380,9 @@
     .info{padding:9px 9px 10px}
     .title{font-size:13px;min-height:35px}
     footer{padding:20px 0 30px}
-    .header-actions{gap:6px;margin-top:4px}
+    .header-actions{margin-top:4px}
+    .header-action-row{gap:6px}
+    .app-version{font-size:9px;top:calc(100% + 1px)}
     .sync-btn,.logout-btn{font-size:11px;padding:5px 9px}
     .play-btn{font-size:11px;padding:5px 11px}
     .player-modal{padding:0}
@@ -377,23 +406,26 @@
   <header>
     <div class="brand-row">
       <div class="brand">
-        <div class="brand-mark">🎬</div>
+        <div class="brand-mark" aria-hidden="true"></div>
         <div>
           <h1>__PAGE_TITLE__</h1>
           <div class="sub">__PAGE_SUBTITLE__</div>
         </div>
       </div>
       <div class="header-actions">
-        <div class="sync-wrap" id="syncWrap" hidden>
-          <button class="sync-btn" id="syncBtn" type="button" aria-haspopup="true" aria-expanded="false">↻ 同步</button>
-          <div class="sync-menu" id="syncMenu">
-            <button type="button" data-mode="all">全部同步</button>
-            <button type="button" data-mode="local">仅同步本地</button>
-            <button type="button" data-mode="online">仅同步线上</button>
-            <button type="button" data-mode="posters">仅补海报</button>
+        <div class="header-action-row">
+          <div class="sync-wrap" id="syncWrap" hidden>
+            <button class="sync-btn" id="syncBtn" type="button" aria-haspopup="true" aria-expanded="false">↻ 同步</button>
+            <div class="sync-menu" id="syncMenu">
+              <button type="button" data-mode="all">全部同步</button>
+              <button type="button" data-mode="local">仅同步本地</button>
+              <button type="button" data-mode="online">仅同步线上</button>
+              <button type="button" data-mode="posters">仅补海报</button>
+            </div>
           </div>
+          <button class="logout-btn" id="logoutBtn" type="button" hidden>退出登录</button>
         </div>
-        <button class="logout-btn" id="logoutBtn" type="button" hidden>退出登录</button>
+        <div class="app-version" id="appVersion"></div>
       </div>
     </div>
     <div class="stats">
@@ -423,7 +455,10 @@
       <div class="chip" id="clearChip">✕ 清除筛选</div>
     </div>
     <div class="toolrow">
-      <div class="result-info" id="resultInfo">共 <b>0</b> 部影片</div>
+      <div class="result-bar">
+        <div class="result-info" id="resultInfo">共 <b>0</b> 部影片</div>
+        <button class="refresh-btn" id="refreshBtn" type="button" title="刷新数据（不重新加载页面）">↻ 刷新</button>
+      </div>
       <div class="sorts" id="sorts">
         <span class="sort-label">排序</span>
         <button class="sort-btn" type="button" data-sort="rating">评分</button>
@@ -444,6 +479,7 @@
 
 <footer>数据来自豆瓣 · 本地电影库 + 观影记录整理 · 点击卡片前往豆瓣详情，点击「播放」在线观看</footer>
 <div class="page-toast" id="pageToast" role="status" aria-live="polite"></div>
+<div class="ptr" id="ptr" aria-hidden="true"><span id="ptrText">下拉刷新</span></div>
 
 <div class="player-modal" id="playerModal" aria-hidden="true">
   <div class="player-backdrop" id="playerBackdrop"></div>
@@ -474,6 +510,8 @@
 <script>
 const MOVIES = __MOVIES_JSON__;
 const AUTH_ENABLED = __AUTH_ENABLED__;
+const APP_VERSION = __APP_VERSION__;
+let dataVersion = __DATA_VERSION__;
 const STORE_KEY = 'movievault_ui_state_v1';
 const $ = s => document.querySelector(s);
 const grid = $('#grid');
@@ -662,6 +700,18 @@ function initMultiMode(){
     def.opts = opts;
     def.allValues = opts.map(o=>String(o.value));
     if(def.multi && !(def.key in SAVED_STATE)) state[def.key] = [];
+  }
+}
+// 数据更新后重建筛选项集合，保留用户当前筛选/搜索/排序与滚动位置
+function refreshFilterOptions(){
+  for(const def of FILTERS){
+    const opts = collectOptions(def);
+    const nested = def.dynamic==='folders';
+    def.multi = !def.single && opts.length >= 2 && !nested;
+    def.opts = opts;
+    def.allValues = opts.map(o=>String(o.value));
+    if(def.multi && !Array.isArray(state[def.key])) state[def.key] = [];
+    if(!def.multi && Array.isArray(state[def.key])) state[def.key] = '';
   }
 }
 function initFilterControls(){
@@ -1330,7 +1380,8 @@ function bindSync(){
         showPageToast('同步失败：' + (data.error || ('HTTP ' + resp.status)), true);
       } else {
         showPageToast('同步完成：' + syncSummary(data) + ((data.errors || []).length ? `（提示 ${data.errors.length} 条）` : ''));
-        setTimeout(()=>location.reload(), 1200);
+        // 原地刷新数据，避免整页重载打断当前浏览状态
+        await refreshData(true, true);
       }
     }catch(err){
       showPageToast('同步请求失败：' + err.message, true);
@@ -1357,6 +1408,125 @@ function bindLogout(){
     location.href = '/login';
   });
 }
+/* ---------------- 数据自动 / 手动刷新 ----------------
+   页面可见时每 60 秒请求一次极小的 /api/data-version（约 60B），
+   仅在摘要变化时拉取完整 /api/movies 并原地更新，兼顾及时性与流量。 */
+const DATA_POLL_MS = 60000;
+const DATA_MIN_RECHECK_MS = 10000;
+let refreshing = false;
+let lastCheckAt = 0;
+let refreshTimer = null;
+
+function applyMovies(next, etag){
+  const before = MOVIES.length;
+  MOVIES.length = 0;
+  MOVIES.push(...next);
+  dataVersion = etag;
+  if(playerModal && playerModal.classList.contains('open') && currentMovie){
+    const fresh = MOVIES.find(m => String(m.subject_id) === String(currentMovie.subject_id));
+    if(fresh) currentMovie = fresh;
+  }
+  refreshFilterOptions();
+  initStats();
+  render(false);
+  return next.length - before;
+}
+
+async function refreshData(manual=false, quiet=false){
+  if(refreshing) return;
+  refreshing = true;
+  const btn = $('#refreshBtn');
+  if(btn){ btn.disabled = true; btn.classList.add('busy'); btn.textContent = '刷新中…'; }
+  try{
+    const vr = await fetch('/api/data-version', {credentials:'same-origin', cache:'no-store'});
+    if(!vr.ok) throw new Error('HTTP ' + vr.status);
+    const v = await vr.json();
+    lastCheckAt = Date.now();
+    if(!v || typeof v.etag !== 'string') throw new Error('invalid version');
+    if(v.etag === dataVersion){
+      if(manual && !quiet) showPageToast('数据已是最新');
+      return;
+    }
+    const r = await fetch('/api/movies', {credentials:'same-origin', cache:'no-store'});
+    if(!r.ok) throw new Error('HTTP ' + r.status);
+    const next = await r.json();
+    if(!Array.isArray(next)) throw new Error('invalid data');
+    const delta = applyMovies(next, v.etag);
+    if(!quiet) showPageToast(manual
+      ? `已更新数据（${next.length} 部影片）`
+      : `检测到数据变化，已自动更新${delta ? `（${delta>0?'+':''}${delta} 部）` : ''}`);
+  }catch(err){
+    if(manual && !quiet) showPageToast('刷新失败：' + err.message, true);
+  }finally{
+    refreshing = false;
+    if(btn){ btn.disabled = false; btn.classList.remove('busy'); btn.textContent = '↻ 刷新'; }
+  }
+}
+
+function startAutoRefresh(){
+  if(refreshTimer) clearInterval(refreshTimer);
+  refreshTimer = setInterval(()=>{
+    if(document.visibilityState === 'hidden') return;
+    if(playerModal && playerModal.classList.contains('open')) return;
+    if(Date.now() - lastCheckAt < DATA_POLL_MS - 1000) return;
+    refreshData(false);
+  }, DATA_POLL_MS);
+  document.addEventListener('visibilitychange', ()=>{
+    if(document.visibilityState !== 'hidden' && Date.now() - lastCheckAt >= DATA_MIN_RECHECK_MS) refreshData(false);
+  });
+  window.addEventListener('focus', ()=>{
+    if(Date.now() - lastCheckAt >= DATA_MIN_RECHECK_MS) refreshData(false);
+  });
+  window.addEventListener('online', ()=>refreshData(false));
+}
+
+function bindRefresh(){
+  const btn = $('#refreshBtn');
+  if(btn) btn.addEventListener('click', ()=>refreshData(true));
+}
+
+// 移动端从页面顶部下拉刷新；阈值 64px，带阻尼，不干扰正常滚动与筛选抽屉
+function bindPullToRefresh(){
+  const ptr = $('#ptr'), ptrText = $('#ptrText');
+  if(!ptr || !ptrText || !('ontouchstart' in window)) return;
+  const THRESHOLD = 64;
+  let startY = 0, pulling = false, active = false, dy = 0;
+  function reset(){
+    active = false; dy = 0;
+    ptr.style.height = '0px';
+    ptrText.textContent = '下拉刷新';
+  }
+  document.addEventListener('touchstart', e => {
+    if(playerModal && playerModal.classList.contains('open')) return;
+    if(window.scrollY > 0 || !e.touches || e.touches.length !== 1) return;
+    const t = e.target;
+    if(t && t.closest && t.closest('.filters.open, .fselect-menu')) return;
+    startY = e.touches[0].clientY; pulling = true; active = false; dy = 0;
+  }, {passive:true});
+  document.addEventListener('touchmove', e => {
+    if(!pulling || !e.touches || e.touches.length !== 1) return;
+    const d = e.touches[0].clientY - startY;
+    if(d <= 0 || window.scrollY > 0){ pulling = false; if(active) reset(); return; }
+    if(!active && d < 8) return;
+    active = true;
+    dy = Math.min(96, Math.pow(d, 0.85) * 1.4);
+    ptr.style.height = Math.round(dy) + 'px';
+    ptrText.textContent = dy >= THRESHOLD ? '释放刷新' : '下拉刷新';
+    if(e.cancelable) e.preventDefault();
+  }, {passive:false});
+  const finish = () => {
+    if(!pulling) return;
+    pulling = false;
+    if(active && dy >= THRESHOLD){
+      ptr.style.height = '44px';
+      ptrText.textContent = '刷新中…';
+      refreshData(true).finally(reset);
+    }else if(active) reset();
+  };
+  document.addEventListener('touchend', finish, {passive:true});
+  document.addEventListener('touchcancel', finish, {passive:true});
+}
+
 function bind(){
   let t; $('#q').addEventListener('input',e=>{clearTimeout(t);t=setTimeout(()=>{state.q=e.target.value.trim();render();},200);});
   $('#q').value = state.q || '';
@@ -1437,7 +1607,10 @@ function bind(){
     });
   },{passive:true});
 }
-initStats(); initMultiMode(); initFilterControls(); bind(); bindLogout(); bindSync(); bindPlayer(); bindResize(); bindPosters(); render();
+const appVersionEl = $('#appVersion');
+if(appVersionEl){ appVersionEl.textContent = APP_VERSION; appVersionEl.title = '构建版本 ' + APP_VERSION; }
+initStats(); initMultiMode(); initFilterControls(); bind(); bindLogout(); bindSync();
+bindPlayer(); bindResize(); bindPosters(); bindRefresh(); bindPullToRefresh(); startAutoRefresh(); render();
 </script>
 </body>
 </html>

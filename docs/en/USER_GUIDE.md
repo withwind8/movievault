@@ -16,6 +16,11 @@ This guide describes the current UI, playback, sync operations and HTTP API. For
 - **Cards**: poster, title, year, Douban rating, watched badge, my star rating and watch date, local badge. Clicking a card opens its Douban page (or the configured external URL for manual entries); clicking "▶ Play" opens the player.
 - **Loading**: infinite scroll with a "Load more" fallback; posters load on demand by viewport.
 - **Saved state**: search, filters, sort, player volume and subtitle preference are stored in browser `localStorage`; playback engine preference is not saved.
+- **Data refresh** (without reloading the page):
+  - Automatic: while the page is visible, a tiny version probe (`/api/data-version`, ~60 B) runs every 60 seconds; full movie data is fetched and applied in place only when the digest changes. Returning to the foreground or regaining connectivity also triggers a check (subject to a 10-second minimum interval); polling pauses while hidden or while the player is open.
+  - Manual: click "↻ Refresh" next to the result count, or pull down from the top of the page on mobile. Search, filters, sort and scroll position are preserved.
+- **Version display**: the build version injected at image build time appears below "Log out" on the right (local development shows `unreleased`).
+- **Icons & Home Screen**: browser tab, in-page brand mark and iOS Safari "Add to Home Screen" share one icon set (SVG / PNG / ICO + Web App Manifest).
 
 ## 2. Web Player
 
@@ -41,7 +46,7 @@ Switching engines preserves the resume position. Each playback starts with the n
 
 A sync runs "local scan → Douban watched/ratings → posters → orphan cleanup → page rebuild" as one flow; only one sync runs at a time.
 
-- **UI button**: "↻ Sync" menu offers "All / Local only / Online only / Posters only", shows a summary on completion and refreshes the page.
+- **UI button**: "↻ Sync" menu offers "All / Local only / Online only / Posters only", shows a summary on completion and refreshes data in place (no page reload).
 - **CLI** (all accept `--config PATH` or `MOVIEVAULT_CONFIG`):
 
 | Command | Purpose |
@@ -55,7 +60,7 @@ A sync runs "local scan → Douban watched/ratings → posters → orphan cleanu
 
 ## 4. HTTP API
 
-With `auth.password` enabled, all endpoints except `/login`, `/api/login`, `/api/health` and the optional `/api/notify` require a session cookie. `X-Api-Token` can authenticate management endpoints.
+With `auth.password` enabled, all endpoints except `/login`, `/api/login`, `/api/health`, icons/Manifest and the optional `/api/notify` require a session cookie. `X-Api-Token` can authenticate management endpoints.
 
 | Method | Path | Description |
 | --- | --- | --- |
@@ -68,7 +73,9 @@ With `auth.password` enabled, all endpoints except `/login`, `/api/login`, `/api
 | GET | `/subtitles/{sid}/{n}.vtt` | Subtitle converted to WebVTT |
 | GET | `/static/movi-player/0.4.1/*` | Built-in decoder assets (whitelist) |
 | GET | `/api/status` | Sync status, counts and last sync summary |
+| GET | `/api/data-version` | Lightweight data digest (ETag and title count) for refresh polling |
 | GET | `/api/movies` | Movie data JSON |
+| GET | `/icon.svg`, `/icon-192.png`, `/icon-512.png`, `/apple-touch-icon.png`, `/favicon.ico`, `/manifest.webmanifest` | Site icons and Web App Manifest (public) |
 | GET | `/api/health` | Health check (always public) |
 | POST | `/api/sync` | Manual sync: `{"mode": "all\|local\|online\|posters", "force": false}`; requires `X-Api-Token` or login |
 | POST | `/api/notify` | File-change webhook; requires notifier enabled and `X-Notify-Token` |
@@ -86,5 +93,5 @@ curl -X POST http://<host-ip>:8080/api/sync \
 
 - **New files appear immediately**: wait for the scheduled sync, or use "↻ Sync → Local only"; missing posters are downloaded and written back to `cover` in the same run.
 - **After editing `id_overrides` / `manual_entries` / `poster_overrides`**: restart or trigger a sync; overrides correct mismatches and prune obsolete orphan entries.
-- **Updates are never stale**: rebuilding `index.html` changes its ETag, and replacing a poster changes its `?v=` version, so browsers fetch the new content automatically.
+- **Updates are never stale**: open pages pick up changes via automatic/manual refresh; newly opened pages fetch the updated `index.html` (ETag changes on rebuild), and replaced posters get a new `?v=` version so browsers fetch them automatically.
 - **Log inspection**: `docker logs -f movievault` shows `[sync]` stage timings, `[poster]` poster downloads, and `[net]` rate-limit backoff.
