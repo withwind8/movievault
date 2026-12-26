@@ -1,0 +1,2 @@
+# Shell 脚本在 Linux 容器中执行，强制 LF 换行
+scripts/*.sh text eol=lf
