@@ -68,6 +68,7 @@ class El {
     this.style = { setProperty(k, v){ this[k] = String(v); }, removeProperty(k){ delete this[k]; } };
     this.dataset = {}; this._innerHTML = ''; this.textContent = '';
     this.value = ''; this.hidden = false; this.disabled = false; this.textTracks = [];
+    this.offsetHeight = 0; this.offsetWidth = 0;
   }
   set innerHTML(v){ this._innerHTML = String(v); }
   get innerHTML(){ return this._innerHTML; }
@@ -390,12 +391,14 @@ assert(__els['#syncWrap'].classList.contains('open'), 'sync menu opens');
   assert(document.body.style['--ptr-y'] === '0px' && !document.body.classList.contains('ptr-loading'), 'page returns to rest after refresh');
   location.reload = beforeReload;
 
-  // 工具栏显示时纯色状态栏遮罩生效；收起时同步移出并补偿安全区，卡片流占满顶部空间
+  // 工具栏显示时纯色状态栏遮罩生效；收起时同步移出并收回布局占位，卡片流占满顶部空间
   safeTopPx = 59;
+  tbEl.offsetHeight = 96;
   window.scrollY = 200;
   window._emit('scroll', {});
   assert(tbEl.classList.contains('toolbar-hidden'), 'toolbar hides on downward scroll');
-  assert(window._scrollBy === 59 && window.scrollY === 259, 'hide compensates safe area so cards use top space');
+  assert(document.body.style['--tb-h'] === '96px', 'toolbar height measured before collapsing layout');
+  assert(window._scrollBy === undefined, 'no smooth scrollBy compensation that jitters scroll');
   window.scrollY = 150;
   window._emit('scroll', {});
   assert(!tbEl.classList.contains('toolbar-hidden'), 'shown toolbar restores solid status cover');

@@ -130,8 +130,12 @@
     transform:translateY(0);transition:transform .22s ease;
   }
   .toolbar.toolbar-hidden ~ .status-cover{transform:translateY(-100%)}
-  /* 收起时连顶部安全区一起移出，让卡片流自然占用状态栏空间 */
-  .toolbar.toolbar-hidden{transform:translateY(calc(-100% - var(--sat)))}
+  /* 收起时连顶部安全区一起移出；同时用负 margin 收回粘性工具栏的布局占位
+     （transform 只移动视觉盒、不会释放占位，否则卡片流仍停在状态栏下沿）。 */
+  .toolbar.toolbar-hidden{
+    transform:translateY(calc(-100% - var(--sat)));
+    margin-bottom:calc(0px - var(--tb-h, 0px) - var(--sat));
+  }
   .searchrow{display:flex;gap:10px;align-items:center;flex-wrap:nowrap}
   .search{
     flex:1;min-width:0;display:flex;align-items:center;gap:10px;background:var(--card);
@@ -1633,7 +1637,7 @@ function bind(){
     else { state.sort=s; state.sortDir = (s==='title'?'asc':'desc'); }
     render(true);
     // 切换排序后回到卡片流首张卡片（紧贴吸顶工具栏下沿），否则看不到新排序结果
-    toolbar.classList.remove('toolbar-hidden');
+    setToolbarHidden(false);
     const tbRect = toolbar.getBoundingClientRect();
     const gridRect = $('#grid').getBoundingClientRect();
     const headerOffset = safeTopPx + (tbRect.height || toolbar.offsetHeight || 0);
@@ -1660,9 +1664,17 @@ function bind(){
     const open=filterPanel.classList.toggle('open');
     filterToggle.classList.toggle('active',open);
     filterToggle.setAttribute('aria-expanded',String(open));
-    if(open) toolbar.classList.remove('toolbar-hidden');
+    if(open) setToolbarHidden(false);
   });
+  // 工具栏收起时量出实际高度并收回布局占位，让卡片流真正顶到屏幕最上沿
+  function setToolbarHidden(hidden){
+    if(hidden){
+      document.body.style.setProperty('--tb-h', (toolbar.offsetHeight || 0) + 'px');
+      toolbar.classList.add('toolbar-hidden');
+    }else toolbar.classList.remove('toolbar-hidden');
+  }
   // 浏览时向下滚动自动隐藏工具栏（向上滚或回到顶部时恢复），腾出浏览面积
+  const headerEl = $('header');
   let lastY=window.scrollY, ticking=false;
   window.addEventListener('scroll',()=>{
     if(ticking) return;
@@ -1675,14 +1687,13 @@ function bind(){
       if(Math.abs(dy)<6){ lastY=y; return; }
       const editing=document.activeElement && /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName);
       if(editing){lastY=y;return;}
-      const wasHidden = toolbar.classList.contains('toolbar-hidden');
-      if(dy>0 && y>120){
+      // _header 完全滚出、工具栏已吸顶后才收起，避免未吸顶时收回占位造成跳动
+      const hideStart = Math.max(120, (headerEl && headerEl.offsetHeight || 0) - safeTopPx);
+      if(dy>0 && y>hideStart){
         if(filterPanel.classList.contains('open')) closeFilterPanel();
-        toolbar.classList.add('toolbar-hidden');
-        // 工具栏收起后补偿安全区高度，让卡片流立刻占满顶部状态区，而不是停在状态栏下沿
-        if(!wasHidden && safeTopPx > 0) window.scrollBy(0, safeTopPx);
-      } else if(dy<0 || y<=120){
-        toolbar.classList.remove('toolbar-hidden');
+        setToolbarHidden(true);
+      } else if(dy<0 || y<=hideStart){
+        setToolbarHidden(false);
       }
       lastY=window.scrollY;
     });
