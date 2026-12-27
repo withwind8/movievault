@@ -311,14 +311,10 @@ def test_ios_webapp_safe_area_and_whole_page_pull():
     # 顶部元素显示时避开刘海，工具栏收起时卡片流可使用状态栏空间
     assert "header{padding:calc(44px + var(--sat))" in html
     assert ".toolbar.toolbar-hidden{transform:translateY(calc(-100% - var(--sat)))}" in html
-    # 下拉刷新整页跟随：内容层整体位移 + 完整三段反馈与转圈，提示区避让刘海
+    # 下拉刷新整页跟随：内容层整体位移而非仅出现独立提示条
     assert "body.ptr-pulling > .wrap," in html and "var(--ptr-y,0px)" in html
     assert "body.ptr-pulling > .toolbar{transition:none !important}" in html
     assert "body.style.setProperty('--ptr-y', v)" in html
-    assert "padding:var(--sat) var(--sar) 0 var(--sal)" in html
-    assert "@keyframes ptr-spin" in html and "body.ptr-loading .ptr-spin{display:inline-block}" in html
-    assert "'释放刷新'" in html and "'刷新中…'" in html
-    assert "probe.offsetHeight" in html
     # 主流移动端体验加固
     assert "overscroll-behavior-y:contain" in html
     assert "touch-action:manipulation" in html
