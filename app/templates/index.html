@@ -477,6 +477,7 @@
   </header>
 </div>
 
+<div id="toolbarAnchor" aria-hidden="true"></div>
 <div class="toolbar" id="toolbar">
   <div class="wrap">
     <div class="searchrow">
@@ -1524,23 +1525,26 @@ function bindRefresh(){
   if(btn) btn.addEventListener('click', ()=>refreshData(true));
 }
 
-// 测量 iOS 顶部安全区实际像素值（用于下拉阈值与工具栏吸顶判定）
+// 测量 iOS 顶部安全区实际像素值：用布局后的 offsetHeight 解析 env()，比 getComputedStyle 字符串更可靠
 let safeTopPx = 0;
 function measureSafeTop(){
   const probe = document.createElement('div');
-  probe.style.cssText = 'position:fixed;top:0;left:0;height:0;padding-top:var(--sat);visibility:hidden;pointer-events:none';
+  probe.style.cssText = 'position:fixed;top:0;left:0;width:0;height:var(--sat);visibility:hidden;pointer-events:none';
   document.body.appendChild(probe);
-  const v = parseFloat(getComputedStyle(probe).paddingTop);
+  const v = probe.offsetHeight || parseFloat(getComputedStyle(probe).height);
   document.body.removeChild(probe);
   safeTopPx = Number.isFinite(v) ? v : 0;
 }
-// 工具栏吸顶显示时补齐状态栏纯色背景；收起时移除，让卡片流使用顶部空间
+// 工具栏吸顶显示时用纯色补齐状态栏（无毛玻璃）；收起时移除，让卡片流使用顶部空间
+// 用吸顶锚点做纯几何判定，不依赖 iOS env() 的解析结果
 function syncToolbarChrome(){
   const tb = $('#toolbar');
   if(!tb) return;
   const r = tb.getBoundingClientRect();
-  const stuck = !tb.classList.contains('toolbar-hidden')
-             && r.top <= safeTopPx + 2 && r.bottom > safeTopPx + 20;
+  const anchor = $('#toolbarAnchor');
+  const a = anchor ? anchor.getBoundingClientRect() : null;
+  const stuck = !tb.classList.contains('toolbar-hidden') && r.bottom > 20
+             && (a ? r.top > a.bottom + 1 : r.top <= safeTopPx + 2);
   document.body.classList.toggle('toolbar-stuck', stuck);
 }
 // 移动端从页面顶部下拉刷新：整页跟随手指下移，完整经历「下拉刷新 → 释放刷新 → 刷新中转圈」
@@ -1684,15 +1688,18 @@ function bind(){
       if(Math.abs(dy)<6){ lastY=y; return; }
       const editing=document.activeElement && /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName);
       if(editing){lastY=y;return;}
+      const wasHidden = toolbar.classList.contains('toolbar-hidden');
       if(dy>0 && y>120){
         if(filterPanel.classList.contains('open')) closeFilterPanel();
         toolbar.classList.add('toolbar-hidden');
+        // 工具栏收起后补偿安全区高度，让卡片流立刻占满顶部状态区，而不是停在状态栏下沿
+        if(!wasHidden && safeTopPx > 0) window.scrollBy(0, safeTopPx);
       } else if(dy<0 || y<=120){
         toolbar.classList.remove('toolbar-hidden');
       }
       syncToolbarChrome();
       if(dy<0 || y<=120) setTimeout(syncToolbarChrome, 260);
-      lastY=y;
+      lastY=window.scrollY;
     });
   },{passive:true});
   toolbar.addEventListener('transitionend', syncToolbarChrome);

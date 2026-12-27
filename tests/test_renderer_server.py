@@ -312,7 +312,10 @@ def test_ios_webapp_safe_area_and_whole_page_pull():
     assert "header{padding:calc(44px + var(--sat))" in html
     assert ".toolbar.toolbar-hidden{transform:translateY(calc(-100% - var(--sat)))}" in html
     assert "body.toolbar-stuck .toolbar::before" in html and "bottom:100%;height:var(--sat)" in html
-    assert "backdrop-filter" not in html.split(".toolbar{", 1)[1].split("}", 1)[0]
+    assert '<div id="toolbarAnchor" aria-hidden="true"></div>' in html
+    assert "probe.offsetHeight" in html and "a.bottom + 1" in html
+    assert "window.scrollBy(0, safeTopPx)" in html
+    assert "backdrop-filter" not in html.split(".toolbar{\n", 1)[1].split("}", 1)[0]
     # 下拉刷新整页跟随：内容层整体位移而非仅出现独立提示条，且完整展示三段状态与转圈动画
     assert "body.ptr-pulling > .wrap," in html and "var(--ptr-y,0px)" in html
     assert "body.ptr-pulling > .toolbar{transition:none !important}" in html
