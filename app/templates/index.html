@@ -1600,6 +1600,12 @@ function bind(){
     if(state.sort===s) state.sortDir = state.sortDir==='desc'?'asc':'desc';
     else { state.sort=s; state.sortDir = (s==='title'?'asc':'desc'); }
     render(true);
+    // 切换排序后回到卡片流首张卡片（紧贴吸顶工具栏下沿），否则看不到新排序结果
+    toolbar.classList.remove('toolbar-hidden');
+    const toolbarTop = parseFloat(getComputedStyle(toolbar).top) || 0;
+    const gridRect = $('#grid').getBoundingClientRect();
+    const headerOffset = toolbarTop + (toolbar.offsetHeight || 0);
+    window.scrollTo({ top: Math.max(0, window.scrollY + gridRect.top - headerOffset), behavior: 'smooth' });
   }));
   $('#clearChip').addEventListener('click',()=>{
     state.q=''; FILTERS.forEach(d=>state[d.key]=d.multi?[]:'');

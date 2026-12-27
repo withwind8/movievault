@@ -315,6 +315,10 @@ def test_ios_webapp_safe_area_and_whole_page_pull():
     assert "body.ptr-pulling > .wrap," in html and "var(--ptr-y,0px)" in html
     assert "body.ptr-pulling > .toolbar{transition:none !important}" in html
     assert "body.style.setProperty('--ptr-y', v)" in html
+    # 切换排序后回到首张卡片（紧贴吸顶工具栏下沿）
+    assert "toolbar.classList.remove('toolbar-hidden')" in html
+    assert "parseFloat(getComputedStyle(toolbar).top)" in html
+    assert "window.scrollTo({ top: Math.max(0, window.scrollY + gridRect.top - headerOffset), behavior: 'smooth' })" in html
     # 主流移动端体验加固
     assert "overscroll-behavior-y:contain" in html
     assert "touch-action:manipulation" in html

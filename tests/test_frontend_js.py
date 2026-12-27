@@ -131,9 +131,10 @@ const __doc = {
   _emit(type, evt){ for(const fn of (this._listeners[type] || [])) fn(evt); },
 };
 globalThis.document = __doc;
-globalThis.window = { scrollY: 0, innerWidth: 1200, innerHeight: 800, ontouchstart: null, addEventListener(){} };
+globalThis.window = { scrollY: 0, innerWidth: 1200, innerHeight: 800, ontouchstart: null,
+  addEventListener(){}, scrollTo(o){ this._scrollTo = o; if(typeof o.top === 'number') this.scrollY = o.top; } };
 globalThis.requestAnimationFrame = f => { f(); return 0; };
-globalThis.getComputedStyle = () => ({ columnGap: '16px', rowGap: '16px' });
+globalThis.getComputedStyle = () => ({ columnGap: '16px', rowGap: '16px', top: '59px' });
 globalThis.IntersectionObserver = class { constructor(cb){ this.cb = cb; } observe(){} disconnect(){} };
 globalThis.__fetchCalls = [];
 globalThis.__versionState = { etag: '"etag-v1"', movies: null };
@@ -230,9 +231,20 @@ openPlayer('42');
 document._emit('keydown', { key: 'Escape' });
 assert(!__els['#playerModal'].classList.contains('open'), 'closed by Escape');
 
-// 排序按钮点击写入 UI 状态
+// 排序按钮点击写入 UI 状态，并将卡片流拉回首张卡片
 __sortBtns[0]._emit('click');
 assert(typeof __store['movievault_ui_state_v1'] === 'string', 'ui state saved');
+__els['#toolbar'].classList.add('toolbar-hidden');
+__els['#toolbar'].offsetHeight = 110;
+const origGridRect = __els['#grid'].getBoundingClientRect;
+__els['#grid'].getBoundingClientRect = () => ({ top: 900 });
+window.scrollY = 800;
+__sortBtns[1]._emit('click');
+assert(!__els['#toolbar'].classList.contains('toolbar-hidden'), 'sort click restores toolbar');
+assert(window._scrollTo.behavior === 'smooth' && window._scrollTo.top === 800 + 900 - (59 + 110),
+       'sort click scrolls back to first card below toolbar');
+__els['#grid'].getBoundingClientRect = origGridRect;
+window.scrollY = 0;
 
 // 筛选：观看状态 / 片源 / 评分为单选（含「全部」不限态），评分含 6 分以下
 const fdefs = Object.fromEntries(FILTERS.map(d => [d.key, d]));
