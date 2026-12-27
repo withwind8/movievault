@@ -2,13 +2,14 @@
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>登录 · __PAGE_TITLE__</title>
 <meta name="theme-color" content="#0e1014">
 <meta name="application-name" content="__PAGE_TITLE__">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="__PAGE_TITLE__">
+<meta name="format-detection" content="telephone=no">
 <link rel="icon" type="image/svg+xml" href="/icon.svg">
 <link rel="alternate icon" href="/favicon.ico" sizes="any">
 <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
@@ -19,12 +20,17 @@
     --text:#e8eaf0; --muted:#9aa2b1; --line:#2a2f3b;
     --accent:#e8b339; --accent2:#f0c75e;
     --red:#e06c6c;
+    --sat:env(safe-area-inset-top,0px); --sab:env(safe-area-inset-bottom,0px);
+    --sal:env(safe-area-inset-left,0px); --sar:env(safe-area-inset-right,0px);
   }
   *{box-sizing:border-box;margin:0;padding:0}
+  html{background:var(--bg);overscroll-behavior-y:contain;-webkit-text-size-adjust:100%}
   body{
     font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
-    background:var(--bg); color:var(--text); min-height:100vh;
-    display:flex; align-items:center; justify-content:center; padding:24px;
+    background:var(--bg); color:var(--text); min-height:100vh; min-height:100dvh;
+    display:flex; align-items:center; justify-content:center;
+    padding:calc(24px + var(--sat)) calc(24px + var(--sar)) calc(24px + var(--sab)) calc(24px + var(--sal));
+    overscroll-behavior-y:contain; -webkit-tap-highlight-color:transparent;
     background-image:radial-gradient(900px 500px at 15% -10%,rgba(232,179,57,.09),transparent 60%),
                      radial-gradient(800px 420px at 100% 0%,rgba(74,159,224,.07),transparent 55%);
   }
@@ -44,7 +50,7 @@
   .field{position:relative}
   input[type=password], input[type=text]{
     width:100%; height:46px; border-radius:11px; border:1px solid var(--line);
-    background:var(--bg2); color:var(--text); font-size:15px; padding:0 44px 0 14px; outline:none;
+    background:var(--bg2); color:var(--text); font-size:16px; padding:0 44px 0 14px; outline:none;
     transition:border-color .2s, box-shadow .2s;
   }
   input:focus{border-color:var(--accent); box-shadow:0 0 0 3px rgba(232,179,57,.14)}
@@ -60,6 +66,7 @@
     background:linear-gradient(135deg,var(--accent),#d29a22); color:#1a1300; font-size:15px; font-weight:700;
     transition:filter .2s, opacity .2s;
   }
+  button.submit,.eye{touch-action:manipulation}
   button.submit:hover{filter:brightness(1.06)}
   button.submit:disabled{opacity:.55; cursor:not-allowed}
   .msg{min-height:20px; margin-top:12px; font-size:12.5px; color:var(--red); text-align:center}

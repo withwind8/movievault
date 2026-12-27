@@ -18,9 +18,9 @@ This guide describes the current UI, playback, sync operations and HTTP API. For
 - **Saved state**: search, filters, sort, player volume and subtitle preference are stored in browser `localStorage`; playback engine preference is not saved.
 - **Data refresh** (without reloading the page):
   - Automatic: while the page is visible, a tiny version probe (`/api/data-version`, ~60 B) runs every 60 seconds; full movie data is fetched and applied in place only when the digest changes. Returning to the foreground or regaining connectivity also triggers a check (subject to a 10-second minimum interval); polling pauses while hidden or while the player is open.
-  - Manual: click "↻ Refresh" next to the result count, or pull down from the top of the page on mobile. Search, filters, sort and scroll position are preserved.
+  - Manual: click "↻ Refresh" next to the result count, or pull down from the top of the page on mobile (the whole interface follows your finger and springs back smoothly on release). Search, filters, sort and scroll position are preserved.
 - **Version display**: the build version injected at image build time appears below "Log out" on the right (local development shows `unreleased`).
-- **Icons & Home Screen**: browser tab, in-page brand mark and iOS Safari "Add to Home Screen" share one icon set (SVG / PNG / ICO + Web App Manifest).
+- **Icons & Home Screen**: browser tab, in-page brand mark and iOS Safari "Add to Home Screen" share one icon set (SVG / PNG / ICO + Web App Manifest). As an iOS home-screen web app, the page background blends into the status bar without a white separator; visible top chrome avoids the notch and home indicator, while the card stream may extend into the status bar area once the toolbar collapses.
 
 ## 2. Web Player
 

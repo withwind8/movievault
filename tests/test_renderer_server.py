@@ -296,3 +296,30 @@ def test_data_version_and_public_icons(cfg, store, template):
         assert changed["etag"] != ver["etag"] and changed["count"] == 2
     finally:
         server.shutdown()
+
+
+def test_ios_webapp_safe_area_and_whole_page_pull():
+    """iOS 主屏 Web App：状态栏融合、安全区避让、整页跟随下拉。"""
+    tpl_path = Path(__file__).resolve().parent.parent / "app" / "templates" / "index.html"
+    html = tpl_path.read_text(encoding="utf-8")
+    assert 'viewport-fit=cover' in html
+    assert 'apple-mobile-web-app-status-bar-style" content="black-translucent"' in html
+    assert 'theme-color" content="#0e1014"' in html
+    for var in ("safe-area-inset-top", "safe-area-inset-bottom",
+                "safe-area-inset-left", "safe-area-inset-right"):
+        assert var in html
+    # 顶部元素显示时避开刘海，工具栏收起时卡片流可使用状态栏空间
+    assert "header{padding:calc(44px + var(--sat))" in html
+    assert ".toolbar.toolbar-hidden{transform:translateY(calc(-100% - var(--sat)))}" in html
+    # 下拉刷新整页跟随：内容层整体位移而非仅出现独立提示条
+    assert "body.ptr-pulling > .wrap," in html and "var(--ptr-y,0px)" in html
+    assert "body.ptr-pulling > .toolbar{transition:none !important}" in html
+    assert "body.style.setProperty('--ptr-y', v)" in html
+    # 主流移动端体验加固
+    assert "overscroll-behavior-y:contain" in html
+    assert "touch-action:manipulation" in html
+    assert "-webkit-tap-highlight-color:transparent" in html
+    assert "min-height:100dvh" in html
+    login = (tpl_path.parent / "login.html").read_text(encoding="utf-8")
+    assert "viewport-fit=cover" in login and "safe-area-inset-top" in login
+

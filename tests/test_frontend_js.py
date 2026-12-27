@@ -65,7 +65,8 @@ class El {
     this.tagName = String(tag).toUpperCase(); this.id = id;
     this.classList = new ClassList();
     this.children = []; this._attrs = {}; this._listeners = {}; this._sub = {};
-    this.style = {}; this.dataset = {}; this._innerHTML = ''; this.textContent = '';
+    this.style = { setProperty(k, v){ this[k] = String(v); }, removeProperty(k){ delete this[k]; } };
+    this.dataset = {}; this._innerHTML = ''; this.textContent = '';
     this.value = ''; this.hidden = false; this.disabled = false; this.textTracks = [];
   }
   set innerHTML(v){ this._innerHTML = String(v); }
@@ -351,17 +352,22 @@ assert(__els['#syncWrap'].classList.contains('open'), 'sync menu opens');
   assert(__els['#pageToast'].textContent.includes('已更新数据'), 'update toast');
   state.watch = ''; render();
 
-  // 移动端下拉刷新：顶部下拉超过阈值触发刷新
+  // 移动端下拉刷新：整个内容层跟随下拉（整页位移），释放后平滑回弹并刷新
   __fetchCalls.length = 0;
   __versionState.etag = '"etag-v3"';
   __versionState.movies = newMovies;
   document._emit('touchstart', { touches: [{ clientY: 10 }], target: { closest: () => null } });
   document._emit('touchmove', { touches: [{ clientY: 100 }], cancelable: true, preventDefault(){} });
   assert(__els['#ptrText'].textContent === '释放刷新' && parseInt(__els['#ptr'].style.height) > 0, 'pull indicator shown');
+  assert(document.body.classList.contains('ptr-pulling'), 'whole page follows finger down');
+  assert(document.body.style['--ptr-y'] === __els['#ptr'].style.height, 'content offset matches pull height');
   document._emit('touchend', {});
+  assert(document.body.classList.contains('ptr-settling') && !document.body.classList.contains('ptr-pulling'), 'release settles smoothly');
+  assert(String(document.body.style['--ptr-y']).startsWith('calc('), 'hold offset respects safe area');
   await new Promise(r => setTimeout(r, 10));
   assert(__fetchCalls.some(c => c.url === '/api/data-version'), 'pull to refresh triggered');
   assert(dataVersion === '"etag-v3"', 'pull to refresh updated version');
+  assert(document.body.style['--ptr-y'] === '0px', 'page returns to rest after refresh');
   location.reload = beforeReload;
 
   // 播放器内核可选：默认原生，不记住偏好，可切换内置解码器再切回
