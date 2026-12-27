@@ -76,14 +76,24 @@
   }
   .page-toast.show{opacity:1;transform:none}
   .page-toast.err{border-color:rgba(224,90,90,.6)}
-  /* 移动端整页下拉刷新：内容层整体下移，顶部露出与页面同色的提示区 */
+  /* 移动端整页下拉刷新：内容层整体下移，顶部露出与页面同色的提示区（完整避让刘海） */
   .ptr{
     position:fixed;top:0;left:0;right:0;z-index:10;height:0;overflow:hidden;
     display:flex;align-items:flex-end;justify-content:center;
-    padding-left:var(--sal);padding-right:var(--sar);
+    padding:var(--sat) var(--sar) 0 var(--sal);
     background:var(--bg);color:var(--accent);font-size:12px;pointer-events:none;
   }
-  .ptr-inner{width:100%;height:44px;display:flex;align-items:center;justify-content:center;gap:8px;padding-top:var(--sat)}
+  .ptr-inner{width:100%;height:48px;display:flex;align-items:center;justify-content:center;gap:8px}
+  .ptr-arrow,.ptr-spin{flex:none;width:15px;height:15px;display:inline-flex;align-items:center;justify-content:center}
+  .ptr-arrow{font-size:15px;line-height:1;transition:transform .18s ease}
+  body.ptr-ready .ptr-arrow{transform:rotate(180deg)}
+  .ptr-spin{
+    display:none;border:2px solid rgba(232,179,57,.28);border-top-color:var(--accent);
+    border-radius:50%;animation:ptr-spin .7s linear infinite;
+  }
+  body.ptr-loading .ptr-spin{display:inline-block}
+  body.ptr-loading .ptr-arrow{display:none}
+  @keyframes ptr-spin{to{transform:rotate(360deg)}}
   body.ptr-pulling > .wrap,
   body.ptr-pulling > .toolbar,
   body.ptr-pulling > footer,
@@ -502,7 +512,7 @@
 
 <footer>数据来自豆瓣 · 本地电影库 + 观影记录整理 · 点击卡片前往豆瓣详情，点击「播放」在线观看</footer>
 <div class="page-toast" id="pageToast" role="status" aria-live="polite"></div>
-<div class="ptr" id="ptr" aria-hidden="true"><div class="ptr-inner"><span id="ptrText">下拉刷新</span></div></div>
+<div class="ptr" id="ptr" aria-hidden="true"><div class="ptr-inner"><span class="ptr-arrow" id="ptrArrow">↓</span><span class="ptr-spin"></span><span id="ptrText">下拉刷新</span></div></div>
 
 <div class="player-modal" id="playerModal" aria-hidden="true">
   <div class="player-backdrop" id="playerBackdrop"></div>
@@ -1508,19 +1518,30 @@ function bindRefresh(){
   if(btn) btn.addEventListener('click', ()=>refreshData(true));
 }
 
-// 移动端从页面顶部下拉刷新：整个内容层跟随手指一起下移，释放后平滑回弹；阈值 64px 带阻尼
+// 测量 iOS 顶部安全区实际像素值（仅用于下拉阈值；用 offsetHeight 解析 env() 更可靠）
+let safeTopPx = 0;
+function measureSafeTop(){
+  const probe = document.createElement('div');
+  probe.style.cssText = 'position:fixed;top:0;left:0;width:0;height:var(--sat);visibility:hidden;pointer-events:none';
+  document.body.appendChild(probe);
+  const v = probe.offsetHeight || parseFloat(getComputedStyle(probe).height);
+  document.body.removeChild(probe);
+  safeTopPx = Number.isFinite(v) ? v : 0;
+}
+// 移动端从页面顶部下拉刷新：整页跟随手指下移，完整经历「下拉刷新 → 释放刷新 → 刷新中转圈」
 function bindPullToRefresh(){
   const ptr = $('#ptr'), ptrText = $('#ptrText');
   if(!ptr || !ptrText || !('ontouchstart' in window)) return;
-  const THRESHOLD = 64;
   const body = document.body;
+  const readyOffset = () => safeTopPx + 58;   // 状态栏 + 完整提示条 + 呼吸空间
+  const maxOffset = () => safeTopPx + 120;
   let startY = 0, pulling = false, active = false, dy = 0, settleTimer = null;
   const setOffset = v => {
     body.style.setProperty('--ptr-y', v);
     ptr.style.height = v;
   };
   function settle(){
-    body.classList.remove('ptr-pulling');
+    body.classList.remove('ptr-pulling', 'ptr-ready', 'ptr-loading', 'ptr-settling');
     body.classList.add('ptr-settling');
     setOffset('0px');
     ptrText.textContent = '下拉刷新';
@@ -1537,7 +1558,7 @@ function bindPullToRefresh(){
     const t = e.target;
     if(t && t.closest && t.closest('.filters.open, .fselect-menu')) return;
     clearTimeout(settleTimer);
-    body.classList.remove('ptr-settling');
+    body.classList.remove('ptr-settling', 'ptr-loading');
     startY = e.touches[0].clientY; pulling = true; active = false; dy = 0;
   }, {passive:true});
   document.addEventListener('touchmove', e => {
@@ -1547,20 +1568,22 @@ function bindPullToRefresh(){
     if(!active && d < 8) return;
     active = true;
     body.classList.add('ptr-pulling');
-    dy = Math.min(110, Math.pow(d, 0.85) * 1.4);
+    dy = Math.min(maxOffset(), d * 0.85);
+    const armed = dy >= readyOffset();
+    body.classList.toggle('ptr-ready', armed);
     setOffset(Math.round(dy) + 'px');
-    ptrText.textContent = dy >= THRESHOLD ? '释放刷新' : '下拉刷新';
+    ptrText.textContent = armed ? '释放刷新' : '下拉刷新';
     if(e.cancelable) e.preventDefault();
   }, {passive:false});
   const finish = () => {
     if(!pulling) return;
     pulling = false;
-    if(active && dy >= THRESHOLD){
-      body.classList.remove('ptr-pulling');
-      body.classList.add('ptr-settling');
+    if(active && dy >= readyOffset()){
+      body.classList.remove('ptr-pulling', 'ptr-ready');
+      body.classList.add('ptr-settling', 'ptr-loading');
       setOffset('calc(48px + var(--sat))');
       ptrText.textContent = '刷新中…';
-      refreshData(true).finally(settle);
+      refreshData(true).finally(()=>{ body.classList.remove('ptr-loading'); settle(); });
     }else if(active) reset();
   };
   document.addEventListener('touchend', finish, {passive:true});
@@ -1649,6 +1672,8 @@ function bind(){
 }
 const appVersionEl = $('#appVersion');
 if(appVersionEl){ appVersionEl.textContent = APP_VERSION; appVersionEl.title = '构建版本 ' + APP_VERSION; }
+measureSafeTop();
+window.addEventListener('resize', measureSafeTop);
 initStats(); initMultiMode(); initFilterControls(); bind(); bindLogout(); bindSync();
 bindPlayer(); bindResize(); bindPosters(); bindRefresh(); bindPullToRefresh(); startAutoRefresh(); render();
 </script>
