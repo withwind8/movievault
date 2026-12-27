@@ -308,13 +308,18 @@ def test_ios_webapp_safe_area_and_whole_page_pull():
     for var in ("safe-area-inset-top", "safe-area-inset-bottom",
                 "safe-area-inset-left", "safe-area-inset-right"):
         assert var in html
-    # 顶部元素显示时避开刘海，工具栏收起时卡片流可使用状态栏空间
+    # 顶部元素显示时避开刘海，工具栏吸顶纯色覆盖状态区（无毛玻璃），收起时卡片流可使用状态栏空间
     assert "header{padding:calc(44px + var(--sat))" in html
     assert ".toolbar.toolbar-hidden{transform:translateY(calc(-100% - var(--sat)))}" in html
-    # 下拉刷新整页跟随：内容层整体位移而非仅出现独立提示条
+    assert "body.toolbar-stuck .toolbar::before" in html and "bottom:100%;height:var(--sat)" in html
+    assert "backdrop-filter" not in html.split(".toolbar{", 1)[1].split("}", 1)[0]
+    # 下拉刷新整页跟随：内容层整体位移而非仅出现独立提示条，且完整展示三段状态与转圈动画
     assert "body.ptr-pulling > .wrap," in html and "var(--ptr-y,0px)" in html
     assert "body.ptr-pulling > .toolbar{transition:none !important}" in html
     assert "body.style.setProperty('--ptr-y', v)" in html
+    assert "padding:var(--sat) var(--sar) 0 var(--sal)" in html
+    assert "@keyframes ptr-spin" in html and "body.ptr-loading .ptr-spin{display:inline-block}" in html
+    assert "'释放刷新'" in html and "'刷新中…'" in html
     # 主流移动端体验加固
     assert "overscroll-behavior-y:contain" in html
     assert "touch-action:manipulation" in html
