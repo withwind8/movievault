@@ -24,6 +24,7 @@
     /* iOS 安全区：顶部状态栏/刘海与底部 Home 指示条 */
     --sat:env(safe-area-inset-top,0px); --sab:env(safe-area-inset-bottom,0px);
     --sal:env(safe-area-inset-left,0px); --sar:env(safe-area-inset-right,0px);
+    --tb-offset:0px; /* 移动端工具栏展开时相对安全区再下移，避开系统状态栏 */
   }
   *{box-sizing:border-box;margin:0;padding:0}
   html{scroll-behavior:smooth;scroll-padding-top:var(--sat);background:var(--bg);overscroll-behavior-y:contain;-webkit-text-size-adjust:100%}
@@ -108,12 +109,12 @@
   .stat.green b{color:var(--green)} .stat.blue b{color:var(--blue)}
 
   .toolbar{
-    position:sticky;top:var(--sat);z-index:20;background:rgba(14,16,20,.94);backdrop-filter:blur(14px);
+    position:sticky;top:calc(var(--sat) + var(--tb-offset));z-index:20;background:rgba(14,16,20,.94);backdrop-filter:blur(14px);
     border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:14px 0;margin-bottom:8px;
     transition:transform .22s ease;
   }
-  /* 收起时连顶部安全区一起移出，让卡片流自然占用状态栏空间 */
-  .toolbar.toolbar-hidden{transform:translateY(calc(-100% - var(--sat)))}
+  /* 收起时连顶部安全区与展开偏移一起移出，让卡片流自然占用状态栏空间 */
+  .toolbar.toolbar-hidden{transform:translateY(calc(-100% - var(--sat) - var(--tb-offset)))}
   .searchrow{display:flex;gap:10px;align-items:center;flex-wrap:nowrap}
   .search{
     flex:1;min-width:0;display:flex;align-items:center;gap:10px;background:var(--card);
@@ -369,6 +370,8 @@
   body.modal-open{overflow:hidden}
 
   @media(max-width:720px){
+    /* 展开工具栏时再向下避让，即使 env(safe-area-inset-top) 偏小也不压状态栏 */
+    :root{--tb-offset:max(12px, calc(52px - var(--sat)))}
     .wrap{padding:0 calc(14px + var(--sar)) 0 calc(14px + var(--sal))}
     header{padding:calc(20px + var(--sat)) 0 14px}
     .brand{gap:11px}
