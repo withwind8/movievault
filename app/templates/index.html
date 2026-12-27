@@ -119,15 +119,17 @@
 
   .toolbar{
     position:sticky;top:var(--sat);z-index:20;background:var(--bg);
-    border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:14px 0;margin-bottom:8px;
+    border-bottom:1px solid var(--line);padding:14px 0;margin-bottom:8px;
     transition:transform .22s ease;
   }
-  /* 工具栏吸顶显示时，用纯色补齐状态栏区域，避免卡片流透出（不需要毛玻璃） */
-  body.toolbar-stuck .toolbar{border-top:none}
-  body.toolbar-stuck .toolbar::before{
-    content:'';position:absolute;left:0;right:0;bottom:100%;height:var(--sat);
+  /* 工具栏显示时以纯色不透明覆盖顶部状态区，卡片流不占用刘海位置；
+     工具栏收起时同步上移，卡片流立即占满整个顶部空间。全程无毛玻璃。 */
+  .status-cover{
+    position:fixed;top:0;left:0;right:0;height:var(--sat);z-index:25;
     background:var(--bg);pointer-events:none;
+    transform:translateY(0);transition:transform .22s ease;
   }
+  .toolbar.toolbar-hidden ~ .status-cover{transform:translateY(-100%)}
   /* 收起时连顶部安全区一起移出，让卡片流自然占用状态栏空间 */
   .toolbar.toolbar-hidden{transform:translateY(calc(-100% - var(--sat)))}
   .searchrow{display:flex;gap:10px;align-items:center;flex-wrap:nowrap}
@@ -243,7 +245,7 @@
     background:linear-gradient(145deg,#20242e,#181b23);
   }
   .score{
-    position:absolute;top:9px;right:9px;background:rgba(10,12,16,.82);backdrop-filter:blur(6px);
+    position:absolute;top:9px;right:9px;background:#12151c;
     color:var(--accent);font-weight:700;font-size:14px;padding:4px 9px;border-radius:8px;
     border:1px solid rgba(255,255,255,.08);
   }
@@ -251,7 +253,7 @@
   .badges{position:absolute;top:9px;left:9px;display:flex;flex-direction:column;gap:5px;align-items:flex-start;z-index:2}
   .badge{
     font-size:10px;font-weight:700;padding:3px 7px;border-radius:6px;line-height:1.45;letter-spacing:.3px;
-    backdrop-filter:blur(6px);white-space:nowrap;box-shadow:0 2px 6px rgba(0,0,0,.25);
+    white-space:nowrap;box-shadow:0 2px 6px rgba(0,0,0,.25);
   }
   .badge.local{background:rgba(74,159,224,.94);color:#031a2e}
   .info{padding:10px 11px 11px;flex:1;display:flex;flex-direction:column}
@@ -320,7 +322,7 @@
   /* 播放器模态：默认尽量占满屏幕，支持右下角拖拽调整尺寸 */
   .player-modal{display:none;position:fixed;inset:0;z-index:100;align-items:center;justify-content:center;padding:clamp(6px,1vw,16px)}
   .player-modal.open{display:flex}
-  .player-backdrop{position:absolute;inset:0;background:rgba(6,8,11,.9);backdrop-filter:blur(8px)}
+  .player-backdrop{position:absolute;inset:0;background:#080a0e}
   .player-panel{
     position:relative;z-index:1;width:min(96vw,100%);height:min(94vh,100%);height:min(94dvh,100%);
     min-width:min(420px,100%);min-height:min(280px,100%);
@@ -477,7 +479,6 @@
   </header>
 </div>
 
-<div id="toolbarAnchor" aria-hidden="true"></div>
 <div class="toolbar" id="toolbar">
   <div class="wrap">
     <div class="searchrow">
@@ -510,6 +511,7 @@
     </div>
   </div>
 </div>
+<div class="status-cover" id="statusCover" aria-hidden="true"></div>
 
 <div class="wrap">
   <div class="grid" id="grid"></div>
@@ -1535,18 +1537,6 @@ function measureSafeTop(){
   document.body.removeChild(probe);
   safeTopPx = Number.isFinite(v) ? v : 0;
 }
-// 工具栏吸顶显示时用纯色补齐状态栏（无毛玻璃）；收起时移除，让卡片流使用顶部空间
-// 用吸顶锚点做纯几何判定，不依赖 iOS env() 的解析结果
-function syncToolbarChrome(){
-  const tb = $('#toolbar');
-  if(!tb) return;
-  const r = tb.getBoundingClientRect();
-  const anchor = $('#toolbarAnchor');
-  const a = anchor ? anchor.getBoundingClientRect() : null;
-  const stuck = !tb.classList.contains('toolbar-hidden') && r.bottom > 20
-             && (a ? r.top > a.bottom + 1 : r.top <= safeTopPx + 2);
-  document.body.classList.toggle('toolbar-stuck', stuck);
-}
 // 移动端从页面顶部下拉刷新：整页跟随手指下移，完整经历「下拉刷新 → 释放刷新 → 刷新中转圈」
 function bindPullToRefresh(){
   const ptr = $('#ptr'), ptrText = $('#ptrText');
@@ -1644,12 +1634,10 @@ function bind(){
     render(true);
     // 切换排序后回到卡片流首张卡片（紧贴吸顶工具栏下沿），否则看不到新排序结果
     toolbar.classList.remove('toolbar-hidden');
-    syncToolbarChrome();
     const tbRect = toolbar.getBoundingClientRect();
     const gridRect = $('#grid').getBoundingClientRect();
     const headerOffset = safeTopPx + (tbRect.height || toolbar.offsetHeight || 0);
     window.scrollTo({ top: Math.max(0, window.scrollY + gridRect.top - headerOffset), behavior: 'smooth' });
-    setTimeout(syncToolbarChrome, 260);
   }));
   $('#clearChip').addEventListener('click',()=>{
     state.q=''; FILTERS.forEach(d=>state[d.key]=d.multi?[]:'');
@@ -1672,7 +1660,7 @@ function bind(){
     const open=filterPanel.classList.toggle('open');
     filterToggle.classList.toggle('active',open);
     filterToggle.setAttribute('aria-expanded',String(open));
-    if(open){ toolbar.classList.remove('toolbar-hidden'); syncToolbarChrome(); setTimeout(syncToolbarChrome, 260); }
+    if(open) toolbar.classList.remove('toolbar-hidden');
   });
   // 浏览时向下滚动自动隐藏工具栏（向上滚或回到顶部时恢复），腾出浏览面积
   let lastY=window.scrollY, ticking=false;
@@ -1684,7 +1672,6 @@ function bind(){
       const y=window.scrollY;
       const dy=y-lastY;
       loadVisiblePosters();
-      syncToolbarChrome();
       if(Math.abs(dy)<6){ lastY=y; return; }
       const editing=document.activeElement && /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName);
       if(editing){lastY=y;return;}
@@ -1697,20 +1684,16 @@ function bind(){
       } else if(dy<0 || y<=120){
         toolbar.classList.remove('toolbar-hidden');
       }
-      syncToolbarChrome();
-      if(dy<0 || y<=120) setTimeout(syncToolbarChrome, 260);
       lastY=window.scrollY;
     });
   },{passive:true});
-  toolbar.addEventListener('transitionend', syncToolbarChrome);
-  window.addEventListener('resize', ()=>{ measureSafeTop(); syncToolbarChrome(); });
+  window.addEventListener('resize', measureSafeTop);
 }
 const appVersionEl = $('#appVersion');
 if(appVersionEl){ appVersionEl.textContent = APP_VERSION; appVersionEl.title = '构建版本 ' + APP_VERSION; }
 measureSafeTop();
 initStats(); initMultiMode(); initFilterControls(); bind(); bindLogout(); bindSync();
 bindPlayer(); bindResize(); bindPosters(); bindRefresh(); bindPullToRefresh(); startAutoRefresh(); render();
-syncToolbarChrome();
 </script>
 </body>
 </html>

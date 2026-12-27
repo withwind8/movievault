@@ -308,14 +308,16 @@ def test_ios_webapp_safe_area_and_whole_page_pull():
     for var in ("safe-area-inset-top", "safe-area-inset-bottom",
                 "safe-area-inset-left", "safe-area-inset-right"):
         assert var in html
-    # 顶部元素显示时避开刘海，工具栏吸顶纯色覆盖状态区（无毛玻璃），收起时卡片流可使用状态栏空间
+    # 顶部元素避开刘海；工具栏显示时纯色遮罩占满状态区，收起时随工具栏同步移出，卡片流占满顶部
     assert "header{padding:calc(44px + var(--sat))" in html
     assert ".toolbar.toolbar-hidden{transform:translateY(calc(-100% - var(--sat)))}" in html
-    assert "body.toolbar-stuck .toolbar::before" in html and "bottom:100%;height:var(--sat)" in html
-    assert '<div id="toolbarAnchor" aria-hidden="true"></div>' in html
-    assert "probe.offsetHeight" in html and "a.bottom + 1" in html
-    assert "window.scrollBy(0, safeTopPx)" in html
-    assert "backdrop-filter" not in html.split(".toolbar{\n", 1)[1].split("}", 1)[0]
+    assert '.status-cover{' in html and 'background:var(--bg)' in html.split('.status-cover{', 1)[1].split('}', 1)[0]
+    assert ".toolbar.toolbar-hidden ~ .status-cover{transform:translateY(-100%)}" in html
+    assert '<div class="status-cover" id="statusCover" aria-hidden="true"></div>' in html
+    assert "probe.offsetHeight" in html and "window.scrollBy(0, safeTopPx)" in html
+    assert "toolbarAnchor" not in html and "toolbar-stuck" not in html
+    # 全站取消毛玻璃效果，保证界面可见性
+    assert "backdrop-filter" not in html and "blur(" not in html
     # 下拉刷新整页跟随：内容层整体位移而非仅出现独立提示条，且完整展示三段状态与转圈动画
     assert "body.ptr-pulling > .wrap," in html and "var(--ptr-y,0px)" in html
     assert "body.ptr-pulling > .toolbar{transition:none !important}" in html

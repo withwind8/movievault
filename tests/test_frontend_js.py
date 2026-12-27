@@ -390,26 +390,15 @@ assert(__els['#syncWrap'].classList.contains('open'), 'sync menu opens');
   assert(document.body.style['--ptr-y'] === '0px' && !document.body.classList.contains('ptr-loading'), 'page returns to rest after refresh');
   location.reload = beforeReload;
 
-  // 工具栏吸顶显示时用纯色补齐状态栏；收起时移除并补偿安全区，卡片流占满顶部空间
+  // 工具栏显示时纯色状态栏遮罩生效；收起时同步移出并补偿安全区，卡片流占满顶部空间
   safeTopPx = 59;
-  const anchorEl = __els['#toolbarAnchor'];
-  anchorEl._rect = { top: -120, bottom: -120, height: 0 };
-  tbEl._rect = { top: 59, bottom: 219, height: 160 };
-  syncToolbarChrome();
-  assert(document.body.classList.contains('toolbar-stuck'), 'stuck toolbar covers status area');
   window.scrollY = 200;
   window._emit('scroll', {});
   assert(tbEl.classList.contains('toolbar-hidden'), 'toolbar hides on downward scroll');
-  assert(!document.body.classList.contains('toolbar-stuck'), 'hidden toolbar frees status area');
   assert(window._scrollBy === 59 && window.scrollY === 259, 'hide compensates safe area so cards use top space');
   window.scrollY = 150;
   window._emit('scroll', {});
-  assert(!tbEl.classList.contains('toolbar-hidden') && document.body.classList.contains('toolbar-stuck'),
-         'shown pinned toolbar restores solid status cover');
-  tbEl._rect = { top: 400, bottom: 560, height: 160 };
-  anchorEl._rect = { top: 400, bottom: 400, height: 0 };
-  syncToolbarChrome();
-  assert(!document.body.classList.contains('toolbar-stuck'), 'non-stuck toolbar does not cover header');
+  assert(!tbEl.classList.contains('toolbar-hidden'), 'shown toolbar restores solid status cover');
   safeTopPx = 0;
 
   // 播放器内核可选：默认原生，不记住偏好，可切换内置解码器再切回
