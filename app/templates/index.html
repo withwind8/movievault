@@ -76,24 +76,14 @@
   }
   .page-toast.show{opacity:1;transform:none}
   .page-toast.err{border-color:rgba(224,90,90,.6)}
-  /* 移动端整页下拉刷新：内容层整体下移，顶部露出与页面同色的提示区（完整避让刘海） */
+  /* 移动端整页下拉刷新：内容层整体下移，顶部露出与页面同色的提示区 */
   .ptr{
     position:fixed;top:0;left:0;right:0;z-index:10;height:0;overflow:hidden;
     display:flex;align-items:flex-end;justify-content:center;
-    padding:var(--sat) var(--sar) 0 var(--sal);
+    padding-left:var(--sal);padding-right:var(--sar);
     background:var(--bg);color:var(--accent);font-size:12px;pointer-events:none;
   }
-  .ptr-inner{width:100%;height:48px;display:flex;align-items:center;justify-content:center;gap:8px}
-  .ptr-arrow,.ptr-spin{flex:none;width:15px;height:15px;display:inline-flex;align-items:center;justify-content:center}
-  .ptr-arrow{font-size:15px;line-height:1;transition:transform .18s ease}
-  body.ptr-ready .ptr-arrow{transform:rotate(180deg)}
-  .ptr-spin{
-    display:none;border:2px solid rgba(232,179,57,.28);border-top-color:var(--accent);
-    border-radius:50%;animation:ptr-spin .7s linear infinite;
-  }
-  body.ptr-loading .ptr-spin{display:inline-block}
-  body.ptr-loading .ptr-arrow{display:none}
-  @keyframes ptr-spin{to{transform:rotate(360deg)}}
+  .ptr-inner{width:100%;height:44px;display:flex;align-items:center;justify-content:center;gap:8px;padding-top:var(--sat)}
   body.ptr-pulling > .wrap,
   body.ptr-pulling > .toolbar,
   body.ptr-pulling > footer,
@@ -118,24 +108,12 @@
   .stat.green b{color:var(--green)} .stat.blue b{color:var(--blue)}
 
   .toolbar{
-    position:sticky;top:var(--sat);z-index:20;background:var(--bg);
-    border-bottom:1px solid var(--line);padding:14px 0;margin-bottom:8px;
+    position:sticky;top:var(--sat);z-index:20;background:rgba(14,16,20,.94);backdrop-filter:blur(14px);
+    border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:14px 0;margin-bottom:8px;
     transition:transform .22s ease;
   }
-  /* 工具栏显示时以纯色不透明覆盖顶部状态区，卡片流不占用刘海位置；
-     工具栏收起时同步上移，卡片流立即占满整个顶部空间。全程无毛玻璃。 */
-  .status-cover{
-    position:fixed;top:0;left:0;right:0;height:var(--sat);z-index:25;
-    background:var(--bg);pointer-events:none;
-    transform:translateY(0);transition:transform .22s ease;
-  }
-  .toolbar.toolbar-hidden ~ .status-cover{transform:translateY(-100%)}
-  /* 收起时连顶部安全区一起移出；同时用负 margin 收回粘性工具栏的布局占位
-     （transform 只移动视觉盒、不会释放占位，否则卡片流仍停在状态栏下沿）。 */
-  .toolbar.toolbar-hidden{
-    transform:translateY(calc(-100% - var(--sat)));
-    margin-bottom:calc(0px - var(--tb-h, 0px) - var(--sat));
-  }
+  /* 收起时连顶部安全区一起移出，让卡片流自然占用状态栏空间 */
+  .toolbar.toolbar-hidden{transform:translateY(calc(-100% - var(--sat)))}
   .searchrow{display:flex;gap:10px;align-items:center;flex-wrap:nowrap}
   .search{
     flex:1;min-width:0;display:flex;align-items:center;gap:10px;background:var(--card);
@@ -249,7 +227,7 @@
     background:linear-gradient(145deg,#20242e,#181b23);
   }
   .score{
-    position:absolute;top:9px;right:9px;background:#12151c;
+    position:absolute;top:9px;right:9px;background:rgba(10,12,16,.82);backdrop-filter:blur(6px);
     color:var(--accent);font-weight:700;font-size:14px;padding:4px 9px;border-radius:8px;
     border:1px solid rgba(255,255,255,.08);
   }
@@ -257,7 +235,7 @@
   .badges{position:absolute;top:9px;left:9px;display:flex;flex-direction:column;gap:5px;align-items:flex-start;z-index:2}
   .badge{
     font-size:10px;font-weight:700;padding:3px 7px;border-radius:6px;line-height:1.45;letter-spacing:.3px;
-    white-space:nowrap;box-shadow:0 2px 6px rgba(0,0,0,.25);
+    backdrop-filter:blur(6px);white-space:nowrap;box-shadow:0 2px 6px rgba(0,0,0,.25);
   }
   .badge.local{background:rgba(74,159,224,.94);color:#031a2e}
   .info{padding:10px 11px 11px;flex:1;display:flex;flex-direction:column}
@@ -326,7 +304,7 @@
   /* 播放器模态：默认尽量占满屏幕，支持右下角拖拽调整尺寸 */
   .player-modal{display:none;position:fixed;inset:0;z-index:100;align-items:center;justify-content:center;padding:clamp(6px,1vw,16px)}
   .player-modal.open{display:flex}
-  .player-backdrop{position:absolute;inset:0;background:#080a0e}
+  .player-backdrop{position:absolute;inset:0;background:rgba(6,8,11,.9);backdrop-filter:blur(8px)}
   .player-panel{
     position:relative;z-index:1;width:min(96vw,100%);height:min(94vh,100%);height:min(94dvh,100%);
     min-width:min(420px,100%);min-height:min(280px,100%);
@@ -515,7 +493,6 @@
     </div>
   </div>
 </div>
-<div class="status-cover" id="statusCover" aria-hidden="true"></div>
 
 <div class="wrap">
   <div class="grid" id="grid"></div>
@@ -525,7 +502,7 @@
 
 <footer>数据来自豆瓣 · 本地电影库 + 观影记录整理 · 点击卡片前往豆瓣详情，点击「播放」在线观看</footer>
 <div class="page-toast" id="pageToast" role="status" aria-live="polite"></div>
-<div class="ptr" id="ptr" aria-hidden="true"><div class="ptr-inner"><span class="ptr-arrow" id="ptrArrow">↓</span><span class="ptr-spin"></span><span id="ptrText">下拉刷新</span></div></div>
+<div class="ptr" id="ptr" aria-hidden="true"><div class="ptr-inner"><span id="ptrText">下拉刷新</span></div></div>
 
 <div class="player-modal" id="playerModal" aria-hidden="true">
   <div class="player-backdrop" id="playerBackdrop"></div>
@@ -1531,30 +1508,19 @@ function bindRefresh(){
   if(btn) btn.addEventListener('click', ()=>refreshData(true));
 }
 
-// 测量 iOS 顶部安全区实际像素值：用布局后的 offsetHeight 解析 env()，比 getComputedStyle 字符串更可靠
-let safeTopPx = 0;
-function measureSafeTop(){
-  const probe = document.createElement('div');
-  probe.style.cssText = 'position:fixed;top:0;left:0;width:0;height:var(--sat);visibility:hidden;pointer-events:none';
-  document.body.appendChild(probe);
-  const v = probe.offsetHeight || parseFloat(getComputedStyle(probe).height);
-  document.body.removeChild(probe);
-  safeTopPx = Number.isFinite(v) ? v : 0;
-}
-// 移动端从页面顶部下拉刷新：整页跟随手指下移，完整经历「下拉刷新 → 释放刷新 → 刷新中转圈」
+// 移动端从页面顶部下拉刷新：整个内容层跟随手指一起下移，释放后平滑回弹；阈值 64px 带阻尼
 function bindPullToRefresh(){
   const ptr = $('#ptr'), ptrText = $('#ptrText');
   if(!ptr || !ptrText || !('ontouchstart' in window)) return;
+  const THRESHOLD = 64;
   const body = document.body;
-  const readyOffset = () => safeTopPx + 58;   // 状态栏 + 完整提示条 + 呼吸空间
-  const maxOffset = () => safeTopPx + 120;
   let startY = 0, pulling = false, active = false, dy = 0, settleTimer = null;
   const setOffset = v => {
     body.style.setProperty('--ptr-y', v);
     ptr.style.height = v;
   };
   function settle(){
-    body.classList.remove('ptr-pulling', 'ptr-ready', 'ptr-loading', 'ptr-settling');
+    body.classList.remove('ptr-pulling');
     body.classList.add('ptr-settling');
     setOffset('0px');
     ptrText.textContent = '下拉刷新';
@@ -1571,7 +1537,7 @@ function bindPullToRefresh(){
     const t = e.target;
     if(t && t.closest && t.closest('.filters.open, .fselect-menu')) return;
     clearTimeout(settleTimer);
-    body.classList.remove('ptr-settling', 'ptr-loading');
+    body.classList.remove('ptr-settling');
     startY = e.touches[0].clientY; pulling = true; active = false; dy = 0;
   }, {passive:true});
   document.addEventListener('touchmove', e => {
@@ -1581,22 +1547,20 @@ function bindPullToRefresh(){
     if(!active && d < 8) return;
     active = true;
     body.classList.add('ptr-pulling');
-    dy = Math.min(maxOffset(), d * 0.85);
-    const armed = dy >= readyOffset();
-    body.classList.toggle('ptr-ready', armed);
+    dy = Math.min(110, Math.pow(d, 0.85) * 1.4);
     setOffset(Math.round(dy) + 'px');
-    ptrText.textContent = armed ? '释放刷新' : '下拉刷新';
+    ptrText.textContent = dy >= THRESHOLD ? '释放刷新' : '下拉刷新';
     if(e.cancelable) e.preventDefault();
   }, {passive:false});
   const finish = () => {
     if(!pulling) return;
     pulling = false;
-    if(active && dy >= readyOffset()){
-      body.classList.remove('ptr-pulling', 'ptr-ready');
-      body.classList.add('ptr-settling', 'ptr-loading');
+    if(active && dy >= THRESHOLD){
+      body.classList.remove('ptr-pulling');
+      body.classList.add('ptr-settling');
       setOffset('calc(48px + var(--sat))');
       ptrText.textContent = '刷新中…';
-      refreshData(true).finally(()=>{ body.classList.remove('ptr-loading'); settle(); });
+      refreshData(true).finally(settle);
     }else if(active) reset();
   };
   document.addEventListener('touchend', finish, {passive:true});
@@ -1636,12 +1600,6 @@ function bind(){
     if(state.sort===s) state.sortDir = state.sortDir==='desc'?'asc':'desc';
     else { state.sort=s; state.sortDir = (s==='title'?'asc':'desc'); }
     render(true);
-    // 切换排序后回到卡片流首张卡片（紧贴吸顶工具栏下沿），否则看不到新排序结果
-    setToolbarHidden(false);
-    const tbRect = toolbar.getBoundingClientRect();
-    const gridRect = $('#grid').getBoundingClientRect();
-    const headerOffset = safeTopPx + (tbRect.height || toolbar.offsetHeight || 0);
-    window.scrollTo({ top: Math.max(0, window.scrollY + gridRect.top - headerOffset), behavior: 'smooth' });
   }));
   $('#clearChip').addEventListener('click',()=>{
     state.q=''; FILTERS.forEach(d=>state[d.key]=d.multi?[]:'');
@@ -1664,17 +1622,9 @@ function bind(){
     const open=filterPanel.classList.toggle('open');
     filterToggle.classList.toggle('active',open);
     filterToggle.setAttribute('aria-expanded',String(open));
-    if(open) setToolbarHidden(false);
+    if(open) toolbar.classList.remove('toolbar-hidden');
   });
-  // 工具栏收起时量出实际高度并收回布局占位，让卡片流真正顶到屏幕最上沿
-  function setToolbarHidden(hidden){
-    if(hidden){
-      document.body.style.setProperty('--tb-h', (toolbar.offsetHeight || 0) + 'px');
-      toolbar.classList.add('toolbar-hidden');
-    }else toolbar.classList.remove('toolbar-hidden');
-  }
   // 浏览时向下滚动自动隐藏工具栏（向上滚或回到顶部时恢复），腾出浏览面积
-  const headerEl = $('header');
   let lastY=window.scrollY, ticking=false;
   window.addEventListener('scroll',()=>{
     if(ticking) return;
@@ -1684,25 +1634,21 @@ function bind(){
       const y=window.scrollY;
       const dy=y-lastY;
       loadVisiblePosters();
-      if(Math.abs(dy)<6){ lastY=y; return; }
+      if(Math.abs(dy)<6) return;
       const editing=document.activeElement && /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName);
       if(editing){lastY=y;return;}
-      // _header 完全滚出、工具栏已吸顶后才收起，避免未吸顶时收回占位造成跳动
-      const hideStart = Math.max(120, (headerEl && headerEl.offsetHeight || 0) - safeTopPx);
-      if(dy>0 && y>hideStart){
+      if(dy>0 && y>120){
         if(filterPanel.classList.contains('open')) closeFilterPanel();
-        setToolbarHidden(true);
-      } else if(dy<0 || y<=hideStart){
-        setToolbarHidden(false);
+        toolbar.classList.add('toolbar-hidden');
+      } else if(dy<0 || y<=120){
+        toolbar.classList.remove('toolbar-hidden');
       }
-      lastY=window.scrollY;
+      lastY=y;
     });
   },{passive:true});
-  window.addEventListener('resize', measureSafeTop);
 }
 const appVersionEl = $('#appVersion');
 if(appVersionEl){ appVersionEl.textContent = APP_VERSION; appVersionEl.title = '构建版本 ' + APP_VERSION; }
-measureSafeTop();
 initStats(); initMultiMode(); initFilterControls(); bind(); bindLogout(); bindSync();
 bindPlayer(); bindResize(); bindPosters(); bindRefresh(); bindPullToRefresh(); startAutoRefresh(); render();
 </script>

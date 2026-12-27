@@ -51,8 +51,8 @@ globalThis.localStorage = {
 };
 class ClassList {
   constructor(){ this._s = new Set(); }
-  add(...xs){ xs.forEach(x => this._s.add(x)); }
-  remove(...xs){ xs.forEach(x => this._s.delete(x)); }
+  add(x){ this._s.add(x); }
+  remove(x){ this._s.delete(x); }
   toggle(x, force){
     if(force === undefined){ if(this._s.has(x)){ this._s.delete(x); return false; } this._s.add(x); return true; }
     if(force) this._s.add(x); else this._s.delete(x);
@@ -68,7 +68,6 @@ class El {
     this.style = { setProperty(k, v){ this[k] = String(v); }, removeProperty(k){ delete this[k]; } };
     this.dataset = {}; this._innerHTML = ''; this.textContent = '';
     this.value = ''; this.hidden = false; this.disabled = false; this.textTracks = [];
-    this.offsetHeight = 0; this.offsetWidth = 0;
   }
   set innerHTML(v){ this._innerHTML = String(v); }
   get innerHTML(){ return this._innerHTML; }
@@ -101,7 +100,7 @@ class El {
   closest(){ return null; }
   focus(){}
   select(){}
-  getBoundingClientRect(){ return this._rect || { top: 0, bottom: 0, height: 0 }; }
+  getBoundingClientRect(){ return this._rect || { top: 0, bottom: 0 }; }
   load(){ this.loaded = true; }
   play(){ this.playing = true; return Promise.resolve(); }
   pause(){ this.playing = false; }
@@ -132,14 +131,7 @@ const __doc = {
   _emit(type, evt){ for(const fn of (this._listeners[type] || [])) fn(evt); },
 };
 globalThis.document = __doc;
-globalThis.window = {
-  scrollY: 0, innerWidth: 1200, innerHeight: 800, ontouchstart: null,
-  _listeners: {},
-  addEventListener(type, fn){ (this._listeners[type] || (this._listeners[type] = [])).push(fn); },
-  _emit(type, evt){ for(const fn of (this._listeners[type] || [])) fn(evt); },
-  scrollTo(opts){ this._scrollTo = opts; },
-  scrollBy(x, y){ const d = typeof x === 'number' ? y : (x.y || 0); this._scrollBy = d; this.scrollY += d; },
-};
+globalThis.window = { scrollY: 0, innerWidth: 1200, innerHeight: 800, ontouchstart: null, addEventListener(){} };
 globalThis.requestAnimationFrame = f => { f(); return 0; };
 globalThis.getComputedStyle = () => ({ columnGap: '16px', rowGap: '16px' });
 globalThis.IntersectionObserver = class { constructor(cb){ this.cb = cb; } observe(){} disconnect(){} };
@@ -238,18 +230,9 @@ openPlayer('42');
 document._emit('keydown', { key: 'Escape' });
 assert(!__els['#playerModal'].classList.contains('open'), 'closed by Escape');
 
-// 排序按钮点击写入 UI 状态，并把卡片流滚动到首张卡片（紧贴吸顶工具栏下沿）
-const tbEl = __els['#toolbar'];
-tbEl._rect = { top: 0, bottom: 160, height: 160 };
-gridEl.getBoundingClientRect = () => ({ top: 600, bottom: 1000, height: 400 });
-window.scrollY = 800;
-tbEl.classList.add('toolbar-hidden');
+// 排序按钮点击写入 UI 状态
 __sortBtns[0]._emit('click');
 assert(typeof __store['movievault_ui_state_v1'] === 'string', 'ui state saved');
-assert(!tbEl.classList.contains('toolbar-hidden'), 'toolbar shown when sorting');
-assert(window._scrollTo && window._scrollTo.top === 1240 && window._scrollTo.behavior === 'smooth',
-       'scroll to first card below sticky toolbar');
-window.scrollY = 0;
 
 // 筛选：观看状态 / 片源 / 评分为单选（含「全部」不限态），评分含 6 分以下
 const fdefs = Object.fromEntries(FILTERS.map(d => [d.key, d]));
@@ -369,40 +352,23 @@ assert(__els['#syncWrap'].classList.contains('open'), 'sync menu opens');
   assert(__els['#pageToast'].textContent.includes('已更新数据'), 'update toast');
   state.watch = ''; render();
 
-  // 移动端下拉刷新：先「下拉刷新」→ 到阈值「释放刷新」→ 松手「刷新中…」转圈 → 回弹
+  // 移动端下拉刷新：整个内容层跟随下拉（整页位移），释放后平滑回弹并刷新
   __fetchCalls.length = 0;
   __versionState.etag = '"etag-v3"';
   __versionState.movies = newMovies;
   document._emit('touchstart', { touches: [{ clientY: 10 }], target: { closest: () => null } });
-  document._emit('touchmove', { touches: [{ clientY: 40 }], cancelable: true, preventDefault(){} });
-  assert(__els['#ptrText'].textContent === '下拉刷新' && !document.body.classList.contains('ptr-ready'), 'pull hint before threshold');
   document._emit('touchmove', { touches: [{ clientY: 100 }], cancelable: true, preventDefault(){} });
-  assert(__els['#ptrText'].textContent === '释放刷新' && document.body.classList.contains('ptr-ready'), 'release hint at threshold');
-  assert(parseInt(__els['#ptr'].style.height) >= 58, 'pull height clears status area');
+  assert(__els['#ptrText'].textContent === '释放刷新' && parseInt(__els['#ptr'].style.height) > 0, 'pull indicator shown');
   assert(document.body.classList.contains('ptr-pulling'), 'whole page follows finger down');
   assert(document.body.style['--ptr-y'] === __els['#ptr'].style.height, 'content offset matches pull height');
   document._emit('touchend', {});
-  assert(__els['#ptrText'].textContent === '刷新中…' && document.body.classList.contains('ptr-loading'), 'loading spinner state');
   assert(document.body.classList.contains('ptr-settling') && !document.body.classList.contains('ptr-pulling'), 'release settles smoothly');
   assert(String(document.body.style['--ptr-y']).startsWith('calc('), 'hold offset respects safe area');
   await new Promise(r => setTimeout(r, 10));
   assert(__fetchCalls.some(c => c.url === '/api/data-version'), 'pull to refresh triggered');
   assert(dataVersion === '"etag-v3"', 'pull to refresh updated version');
-  assert(document.body.style['--ptr-y'] === '0px' && !document.body.classList.contains('ptr-loading'), 'page returns to rest after refresh');
+  assert(document.body.style['--ptr-y'] === '0px', 'page returns to rest after refresh');
   location.reload = beforeReload;
-
-  // 工具栏显示时纯色状态栏遮罩生效；收起时同步移出并收回布局占位，卡片流占满顶部空间
-  safeTopPx = 59;
-  tbEl.offsetHeight = 96;
-  window.scrollY = 200;
-  window._emit('scroll', {});
-  assert(tbEl.classList.contains('toolbar-hidden'), 'toolbar hides on downward scroll');
-  assert(document.body.style['--tb-h'] === '96px', 'toolbar height measured before collapsing layout');
-  assert(window._scrollBy === undefined, 'no smooth scrollBy compensation that jitters scroll');
-  window.scrollY = 150;
-  window._emit('scroll', {});
-  assert(!tbEl.classList.contains('toolbar-hidden'), 'shown toolbar restores solid status cover');
-  safeTopPx = 0;
 
   // 播放器内核可选：默认原生，不记住偏好，可切换内置解码器再切回
   assert(__els['#playerEngine'].textContent === '原生', 'default native engine');
