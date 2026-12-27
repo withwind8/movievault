@@ -49,7 +49,7 @@ Docker 镜像标签不允许 `+`，因此镜像标签将 `+` 替换为 `-`；应
 2. 提交并推送到默认分支，等待 CI `Pytest + Coverage` 与 `Build & Push Image` 全部 success。
 3. 从 GHCR 获取 `latest` 的 manifest digest；生产环境按 digest 拉取并固定版本，避免漂移。
 4. 部署时如需经镜像加速站拉取，须校验拉取到的 digest 与 GHCR 官方一致，再打官方标签启动容器。
-5. 检查容器健康状态、同步日志、页面版本显示与端到端访问；在 `v*` 标签发布后更新 [CHANGELOG.md](../CHANGELOG.md) 与 [CHANGELOG.en.md](../CHANGELOG.en.md)，把 `[Unreleased]` 内容归入对应版本小节。
+5. 检查容器健康状态、同步日志、页面版本显示与端到端访问；在 `v*` 标签发布后更新 [CHANGELOG.md](../CHANGELOG.md) 与 [CHANGELOG.en.md](../CHANGELOG.en.md)。首次发布（如 `v0.0.1`）只列 `### Added` 初始能力清单，不写相对上一版本的变更；后续版本才把 `[Unreleased]` 内容归入对应版本小节并记录相对上一版本的新增、变更与修复。
 
 ## 四、本机构建（备选）
 

@@ -49,7 +49,7 @@ With features frozen:
 2. Commit and push to the default branch; wait for both `Pytest + Coverage` and `Build & Push Image` to succeed.
 3. Read the `latest` manifest digest from GHCR; production deployments should pin by digest to prevent drift.
 4. When pulling through a registry mirror, verify the pulled digest matches the official GHCR digest before tagging and starting the container.
-5. Check container health, sync logs, the displayed build version and end-to-end access; after publishing a `v*` tag, move `[Unreleased]` entries into the corresponding version section in [CHANGELOG.md](../../CHANGELOG.md) and [CHANGELOG.en.md](../../CHANGELOG.en.md).
+5. Check container health, sync logs, the displayed build version and end-to-end access; after publishing a `v*` tag, update [CHANGELOG.md](../../CHANGELOG.md) and [CHANGELOG.en.md](../../CHANGELOG.en.md). The first release (e.g. `v0.0.1`) lists only `### Added` capabilities with no changes relative to a previous version; subsequent releases move `[Unreleased]` entries into the corresponding version section and record additions, changes and fixes relative to the previous release.
 
 ## 4. Local Build (Optional)
 
