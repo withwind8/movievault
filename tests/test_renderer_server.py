@@ -334,6 +334,14 @@ def test_ios_webapp_safe_area_and_whole_page_pull():
 
 
 
+def test_mobile_sort_row_does_not_wrap_label_or_widen_page():
+    """移动端排序行：标签不竖排、按钮不压缩，滚动容器不超出页面宽度。"""
+    html = (Path(__file__).resolve().parent.parent / "app" / "templates" / "index.html").read_text(encoding="utf-8")
+    assert ".sort-label{font-size:12px;color:var(--muted);margin-right:4px;flex:none;white-space:nowrap}" in html
+    assert "font-size:13px;cursor:pointer;transition:.2s;white-space:nowrap;flex:none;" in html
+    assert "flex-wrap:nowrap;padding-bottom:2px;scrollbar-width:none;min-width:0;max-width:100%;-webkit-overflow-scrolling:touch" in html
+
+
 def _fake_request(peer, headers=None):
     from email.message import Message
     from types import SimpleNamespace

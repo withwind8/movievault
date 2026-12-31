@@ -197,10 +197,10 @@
   .refresh-btn:hover{color:var(--accent);border-color:rgba(232,179,57,.45)}
   .refresh-btn.busy{color:var(--accent);cursor:wait;opacity:.7}
   .sorts{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
-  .sort-label{font-size:12px;color:var(--muted);margin-right:4px}
+  .sort-label{font-size:12px;color:var(--muted);margin-right:4px;flex:none;white-space:nowrap}
   .sort-btn{
     background:none;border:1px solid transparent;color:var(--muted);padding:6px 11px;border-radius:8px;
-    font-size:13px;cursor:pointer;transition:.2s;white-space:nowrap;
+    font-size:13px;cursor:pointer;transition:.2s;white-space:nowrap;flex:none;
   }
   .sort-btn:hover{color:var(--text);background:var(--card)}
   .sort-btn.active{color:var(--accent);background:rgba(232,179,57,.1);border-color:rgba(232,179,57,.25)}
@@ -399,7 +399,7 @@
     .filters .chip.show{display:flex}
     .toolrow{flex-direction:column;align-items:stretch;gap:8px;margin-top:8px}
     .result-info{font-size:12px}
-    .sorts{overflow-x:auto;flex-wrap:nowrap;padding-bottom:2px;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+    .sorts{overflow-x:auto;flex-wrap:nowrap;padding-bottom:2px;scrollbar-width:none;min-width:0;max-width:100%;-webkit-overflow-scrolling:touch}
     .sorts::-webkit-scrollbar{display:none}
     .sort-btn{white-space:nowrap;font-size:12px;padding:5px 9px}
     .grid{grid-template-columns:repeat(auto-fill,minmax(156px,1fr));gap:10px;padding:14px 0 16px}

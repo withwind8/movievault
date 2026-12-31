@@ -16,6 +16,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). T
 ### Fixed
 - Fixed the toolbar collapsing too early on initial upward scroll, which left blank space above the card grid; it now collapses only after the top of the card grid has scrolled past the viewport top.
 - Fixed the unresponsive filter button after the toolbar auto-reveals on phones/narrow screens: the open filter panel and toolbar are no longer collapsed by scroll anchoring when the panel increases toolbar height.
+- Fixed the sort row on phones/narrow screens: the sort label is no longer squeezed into vertical text that increases row height, and the sort buttons scroll horizontally within the container instead of widening the page.
 
 ## [0.0.1] - 2026-12-27
 
