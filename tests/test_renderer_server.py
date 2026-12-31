@@ -329,3 +329,45 @@ def test_ios_webapp_safe_area_and_whole_page_pull():
     login = (tpl_path.parent / "login.html").read_text(encoding="utf-8")
     assert "viewport-fit=cover" in login and "safe-area-inset-top" in login
 
+
+
+def _fake_request(peer, headers=None):
+    from email.message import Message
+    from types import SimpleNamespace
+    hdrs = Message()
+    for key, value in (headers or []):
+        hdrs[key] = value
+    return SimpleNamespace(client_address=(peer, 12345), headers=hdrs)
+
+
+def test_client_ip_resolves_real_address_behind_docker_and_proxy():
+    """Docker 网关/本机反代来源采信转发头；公网直连伪造转发头无效。"""
+    from app.server import WebServer
+    resolve = WebServer._client_ip
+
+    # 1) 反代经 Docker 网关连入：多级代理从右向左取第一个公网地址
+    h = _fake_request("172.18.0.1", [("X-Forwarded-For", "8.8.8.8, 10.0.0.5, 172.18.0.1")])
+    assert resolve(object(), h) == "8.8.8.8"
+    # 2) 群晖反代同时下发 X-Real-IP 与 X-Forwarded-For 时优先 XFF
+    h = _fake_request("172.18.0.1", [("X-Forwarded-For", "1.1.1.1"),
+                                     ("X-Real-IP", "1.1.1.1")])
+    assert resolve(object(), h) == "1.1.1.1"
+    # 3) 仅 X-Real-IP（无 XFF）时使用 X-Real-IP
+    h = _fake_request("127.0.0.1", [("X-Real-IP", "8.8.4.4")])
+    assert resolve(object(), h) == "8.8.4.4"
+    # 4) 局域网客户端经本机反代：XFF 全为内网时取最左端真实客户端
+    h = _fake_request("172.18.0.1", [("X-Forwarded-For", "192.168.1.24, 127.0.0.1")])
+    assert resolve(object(), h) == "192.168.1.24"
+    # 5) 公网直连：忽略伪造的转发头，记录真实对端
+    h = _fake_request("1.1.1.1", [("X-Forwarded-For", "8.8.8.8"), ("X-Real-IP", "8.8.8.8")])
+    assert resolve(object(), h) == "1.1.1.1"
+    # 6) host 网络模式直连局域网客户端：无转发头直接取对端
+    h = _fake_request("192.168.1.24")
+    assert resolve(object(), h) == "192.168.1.24"
+    # 7) IPv6（含方括号/端口）与多行 XFF 头
+    h = _fake_request("127.0.0.1", [("X-Forwarded-For", "[2001:4860:4860::8888]:443"),
+                                     ("X-Forwarded-For", "172.18.0.1")])
+    assert resolve(object(), h) == "2001:4860:4860::8888"
+    # 8) 非法头忽略，回退对端
+    h = _fake_request("172.18.0.1", [("X-Forwarded-For", "not-an-ip"), ("X-Real-IP", "???")])
+    assert resolve(object(), h) == "172.18.0.1"

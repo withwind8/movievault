@@ -26,6 +26,7 @@ import gzip
 import hashlib
 import hmac
 import html as html_lib
+import ipaddress
 import json
 import os
 import re
@@ -89,6 +90,39 @@ _STATIC_ASSETS = {
 
 class ClientDisconnected(Exception):
     """客户端在响应写完前主动断开（浏览器取消加载/拖动进度等正常现象）。"""
+
+
+def _parse_ip(raw: str) -> Optional[str]:
+    """规范化日志/转发头中的单个 IP（支持 ``[IPv6]:端口``、``IPv4:端口`` 与引号）。"""
+    text = str(raw or "").strip().strip('"')
+    if not text:
+        return None
+    if text.startswith("["):
+        end = text.find("]")
+        if end < 0:
+            return None
+        host = text[1:end]
+    elif text.count(":") == 1 and "." in text:
+        host = text.rsplit(":", 1)[0]
+    else:
+        host = text
+    host = host.split("%", 1)[0]
+    try:
+        addr = ipaddress.ip_address(host)
+    except ValueError:
+        return None
+    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+        addr = addr.ipv4_mapped
+    return str(addr)
+
+
+def _is_internal_ip(ip: str) -> bool:
+    """回环 / 私网 / 链路本地地址：Docker 网关、本机或局域网反代通常落在这些网段。"""
+    try:
+        addr = ipaddress.ip_address(ip)
+    except ValueError:
+        return False
+    return bool(addr.is_loopback or addr.is_private or addr.is_link_local)
 
 
 class _HTTPServer(ThreadingHTTPServer):
@@ -285,10 +319,46 @@ class WebServer:
         return hmac.compare_digest(provided, self.api_token)
 
     def _client_ip(self, h: "BaseHTTPRequestHandler") -> str:
+        """真实客户端 IP：直连取对端地址；经 Docker 网关 / 本机反代时取转发头。
+
+        - Docker 端口映射会把容器看到的来源地址统一改写成网桥网关（如 172.18.0.1），
+          本机反向代理则从回环/私网地址连入；只有这类可信来源才采信转发头，
+          避免公网直连客户端伪造 ``X-Forwarded-For`` 绕过失败限速或污染日志。
+        - 经反代时优先解析 ``X-Forwarded-For``（多级代理从右向左跳过内网代理地址，
+          取第一个外部地址；全为内网地址时取最左端客户端），否则回退 ``X-Real-IP``。
+        - 无转发头的直连请求（含 host 网络模式）直接返回真实对端地址。
+        """
         addr = getattr(h, "client_address", None)
-        if isinstance(addr, (tuple, list)) and addr:
-            return str(addr[0])
-        return "unknown"
+        raw_peer = str(addr[0]) if isinstance(addr, (tuple, list)) and addr else "unknown"
+        peer = _parse_ip(raw_peer)
+        if peer is None or not _is_internal_ip(peer):
+            return raw_peer
+        headers = getattr(h, "headers", None)
+        if headers is None:
+            return peer
+        xff_values = []
+        get_all = getattr(headers, "get_all", None)
+        if callable(get_all):
+            xff_values = get_all("X-Forwarded-For") or []
+        if not xff_values:
+            single = headers.get("X-Forwarded-For", "") or ""
+            if single:
+                xff_values = [single]
+        chain = []
+        for value in xff_values:
+            for part in str(value).split(","):
+                ip = _parse_ip(part)
+                if ip:
+                    chain.append(ip)
+        for candidate in reversed(chain):
+            if not _is_internal_ip(candidate):
+                return candidate
+        if chain:
+            return chain[0]
+        real_ip = _parse_ip(headers.get("X-Real-IP", "") or "")
+        if real_ip:
+            return real_ip
+        return peer
 
     def _login_page_html(self) -> bytes:
         try:

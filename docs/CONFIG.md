@@ -80,7 +80,7 @@
 | `max_failed_attempts` | `5` | 同一 IP 连续失败多少次后临时锁定 |
 | `lockout_seconds` | `300` | 锁定时长（秒），锁定期内返回 429 + `Retry-After` |
 
-会话令牌为 `过期时间.HMAC-SHA256`，密钥由密码派生，修改密码后所有旧会话立即失效；Cookie 属性为 `HttpOnly; SameSite=Lax; Path=/`（`cookie_secure=true` 时附加 `Secure`）。失败计数按来源 IP 记录并限制内存占用；反向代理后的 `X-Forwarded-For` 不被信任。
+会话令牌为 `过期时间.HMAC-SHA256`，密钥由密码派生，修改密码后所有旧会话立即失效；Cookie 属性为 `HttpOnly; SameSite=Lax; Path=/`（`cookie_secure=true` 时附加 `Secure`）。失败计数按来源 IP 记录并限制内存占用；仅当请求来自回环/内网地址（Docker 网关或本机反代）时采信 `X-Forwarded-For` / `X-Real-IP` 解析真实客户端 IP，公网直连忽略转发头。
 
 ## scheduler（定时调度）
 
