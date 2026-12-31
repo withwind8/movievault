@@ -6,6 +6,15 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). T
 
 ## [Unreleased]
 
+### Added
+- Added a "My Rating" filter (multi-select: 5–1 stars and no rating) and a "My Rating" sort option, both placed right after the Douban rating controls.
+
+### Changed
+- Login logs and login failure throttling now record the real client IP: direct connections use the peer address; when the request comes from a loopback/private address (Docker gateway or local reverse proxy), `X-Forwarded-For` / `X-Real-IP` are resolved right-to-left to the first public address, and headers from public direct clients are ignored.
+
+### Fixed
+- Fixed the toolbar collapsing too early on initial upward scroll, which left blank space above the card grid; it now collapses only after the top of the card grid has scrolled past the viewport top.
+
 ## [0.0.1] - 2026-12-27
 
 ### Added
