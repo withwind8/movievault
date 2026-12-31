@@ -115,7 +115,7 @@ function __byId(sel){
   if(sel === '#logoutBtn' || sel === '#syncWrap') e.hidden = true;  // 模板中初始带 hidden 属性
   return (__els[sel] = e);
 }
-const __sortBtns = ['rating','year','title','watched','mtime'].map(s => {
+const __sortBtns = ['rating','mine','year','title','watched','mtime'].map(s => {
   const e = new El('button'); e.dataset.sort = s; e.textContent = s; return e;
 });
 globalThis.__sortBtns = __sortBtns;
@@ -280,6 +280,39 @@ assert(state.country.length === countryDef.allValues.length && __els['#resultInf
 openPlayer('42');
 const meta = __els['#playerMeta'].innerHTML;
 assert(meta.includes('8.1') && meta.includes('导演') && meta.includes('主演') && meta.includes('100分钟') && meta.includes('已看'), 'player meta info');
+
+// 「我的评价」筛选（多选：5~1 星及无评价）位于豆瓣评分之后
+const myDef = fdefs.my_rating;
+assert(myDef && myDef.multi, 'my rating is multi-select');
+assert(FILTERS.findIndex(d => d.key === 'my_rating') === FILTERS.findIndex(d => d.key === 'rating') + 1,
+       'my rating filter sits right after douban rating');
+assert(myDef.opts.map(o => String(o.value)).join(',') === '5,4,3,2,1,0', 'my rating options cover 5..1 and none');
+assert(optionMatch({my_rating:5}, 'my_rating', '5') && !optionMatch({my_rating:4}, 'my_rating', '5'), 'exact star matches');
+assert(optionMatch({my_rating:null}, 'my_rating', '0') && !optionMatch({my_rating:1}, 'my_rating', '0'), 'no rating matches only null');
+assert(!optionMatch({}, 'my_rating', '1'), 'missing my_rating treated as no rating');
+assert(state.my_rating.length === 0, 'my rating defaults to empty (all)');
+state.my_rating = ['5', '0']; render();
+assert(__els['#resultInfo'].innerHTML.includes('1'), 'multi my rating OR filter');
+state.my_rating = ['4']; render();
+assert(__els['#resultInfo'].innerHTML.includes('1'), 'my rating 4 matches one');
+state.my_rating = myDef.allValues.slice(); render();
+assert(__els['#resultInfo'].innerHTML.includes('2'), 'selecting all my ratings equals unlimited');
+state.my_rating = []; render();
+
+// 「我的评价」排序：紧跟在评分之后，5 星优先、无评价置后，正倒序可切换
+assert(__sortBtns.map(b => b.dataset.sort).join(',') === 'rating,mine,year,title,watched,mtime',
+       'my rating sort sits right after douban rating');
+const mineSample = [
+  {title:'A', my_rating:null, rating:9},
+  {title:'B', my_rating:5, rating:7},
+  {title:'C', my_rating:3, rating:8},
+  {title:'D', my_rating:null, rating:6},
+];
+state.sort = 'mine'; state.sortDir = 'desc';
+assert(sortList(mineSample.slice()).map(x => x.title).join(',') === 'B,C,A,D', 'mine desc sorts by my rating with unrated last');
+state.sortDir = 'asc';
+assert(sortList(mineSample.slice()).map(x => x.title).join(',') === 'D,A,C,B', 'mine asc reverses groups');
+state.sort = 'rating'; state.sortDir = 'desc';
 
 // 滚动收起工具栏：卡片流未越过视口上沿时不收起，越过上沿后恢复原有收起/展开
 const scrollGrid = __els['#grid'];

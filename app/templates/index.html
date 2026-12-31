@@ -488,6 +488,7 @@
       <div class="sorts" id="sorts">
         <span class="sort-label">排序</span>
         <button class="sort-btn" type="button" data-sort="rating">评分</button>
+        <button class="sort-btn" type="button" data-sort="mine">我的评价</button>
         <button class="sort-btn" type="button" data-sort="year">年代</button>
         <button class="sort-btn" type="button" data-sort="title">片名</button>
         <button class="sort-btn" type="button" data-sort="watched">最近看过</button>
@@ -568,8 +569,8 @@ let pendingSeek = null;
 const PROGRESS_KEY = 'movievault_progress_v1';
 const PREF_KEY = 'movievault_player_pref_v1';
 const esc = s => String(s==null?'':s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const FILTER_KEYS = ['watch','local','rating','decade','country','lang','genre','folder'];
-const SORTS = ['rating','year','title','watched','mtime'];
+const FILTER_KEYS = ['watch','local','rating','my_rating','decade','country','lang','genre','folder'];
+const SORTS = ['rating','mine','year','title','watched','mtime'];
 
 const FILTERS = [
   { id:'fWatch', key:'watch', label:'全部观看状态', single:true,
@@ -578,6 +579,8 @@ const FILTERS = [
     values:[['yes','本地可看'],['no','仅豆瓣记录']] },
   { id:'fRating', key:'rating', label:'全部评分', single:true,
     values:[['9','9 分以上'],['8','8 分以上'],['7','7 分以上'],['6','6 分以上'],['lt6','6 分以下'],['0','暂无评分']] },
+  { id:'fMyRating', key:'my_rating', label:'我的评价', single:false,
+    values:[['5','5 星'],['4','4 星'],['3','3 星'],['2','2 星'],['1','1 星'],['0','无评价']] },
   { id:'fDecade', key:'decade', label:'全部年代', dynamic:'decade' },
   { id:'fCountry', key:'country', label:'全部国家/地区', dynamic:'countries' },
   { id:'fLang', key:'lang', label:'全部语言', dynamic:'languages' },
@@ -587,7 +590,7 @@ const FILTERS = [
 
 const SAVED_STATE = loadState();
 let state = Object.assign(
-  { q:'', watch:'', local:'', rating:'', decade:'', country:'', lang:'', genre:'', folder:'',
+  { q:'', watch:'', local:'', rating:'', my_rating:'', decade:'', country:'', lang:'', genre:'', folder:'',
     sort:'rating', sortDir:'desc', shown:60 },
   SAVED_STATE
 );
@@ -636,6 +639,9 @@ function optionMatch(m, key, value){
       if(value==='0') return m.rating==null;
       if(value==='lt6') return m.rating!=null && m.rating<6;
       return m.rating!=null && m.rating>=parseFloat(value);
+    case 'my_rating':
+      if(value==='0') return m.my_rating==null;
+      return m.my_rating!=null && Number(m.my_rating) === Number(value);
     case 'decade': return !!m.year && Math.floor(m.year/10)*10 === Number(value);
     case 'country': return (m.countries||[]).includes(value);
     case 'lang': return (m.languages||[]).includes(value);
@@ -831,6 +837,7 @@ function sortList(list){
     }
     let cmp=0;
     if(s==='rating') cmp=(a.rating??-1)-(b.rating??-1) || (a.rating_count||0)-(b.rating_count||0);
+    else if(s==='mine') cmp=(a.my_rating??-1)-(b.my_rating??-1) || (a.rating??-1)-(b.rating??-1);
     else if(s==='year') cmp=(a.year||0)-(b.year||0) || (a.rating??-1)-(b.rating??-1);
     else cmp=(a.title||'').localeCompare(b.title||'','zh');
     return dir*cmp || (a.title||'').localeCompare(b.title||'','zh');
