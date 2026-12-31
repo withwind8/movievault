@@ -6,6 +6,8 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). T
 
 ## [Unreleased]
 
+## [0.0.2] - 2026-12-31
+
 ### Added
 - Added a "My Rating" filter (multi-select: 5–1 stars and no rating) and a "My Rating" sort option, both placed right after the Douban rating controls.
 

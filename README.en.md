@@ -22,7 +22,7 @@ A lightweight self-hosted movie library: scan local video files, sync Douban "wa
 - **Incremental scheduling**: periodic sync, manual sync API, file-change webhook; near-zero network requests when nothing changed.
 - **Transfer efficiency**: gzip, ETag/304, versioned immutable poster URLs, viewport-based poster loading.
 
-> Current release: `0.0.1`. See [Changelog](CHANGELOG.en.md) and [Known Issues](docs/en/KNOWN_ISSUES.md).
+> Current release: `0.0.2`. See [Changelog](CHANGELOG.en.md) and [Known Issues](docs/en/KNOWN_ISSUES.md).
 
 ## Quick Start
 
