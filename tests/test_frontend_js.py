@@ -132,7 +132,10 @@ const __doc = {
 };
 globalThis.document = __doc;
 globalThis.window = { scrollY: 0, innerWidth: 1200, innerHeight: 800, ontouchstart: null,
-  addEventListener(){}, scrollTo(o){ this._scrollTo = o; if(typeof o.top === 'number') this.scrollY = o.top; } };
+  _listeners: {},
+  addEventListener(type, fn){ (this._listeners[type] || (this._listeners[type] = [])).push(fn); },
+  _emit(type, evt){ for(const fn of (this._listeners[type] || [])) fn(evt || {}); },
+  scrollTo(o){ this._scrollTo = o; if(typeof o.top === 'number') this.scrollY = o.top; } };
 globalThis.requestAnimationFrame = f => { f(); return 0; };
 globalThis.getComputedStyle = () => ({ columnGap: '16px', rowGap: '16px', top: '59px' });
 globalThis.IntersectionObserver = class { constructor(cb){ this.cb = cb; } observe(){} disconnect(){} };
@@ -277,6 +280,24 @@ assert(state.country.length === countryDef.allValues.length && __els['#resultInf
 openPlayer('42');
 const meta = __els['#playerMeta'].innerHTML;
 assert(meta.includes('8.1') && meta.includes('导演') && meta.includes('主演') && meta.includes('100分钟') && meta.includes('已看'), 'player meta info');
+
+// 滚动收起工具栏：卡片流未越过视口上沿时不收起，越过上沿后恢复原有收起/展开
+const scrollGrid = __els['#grid'];
+const origScrollRect = scrollGrid.getBoundingClientRect;
+__els['#toolbar'].classList.remove('toolbar-hidden');
+scrollGrid.getBoundingClientRect = () => ({top: 300});
+window.scrollY = 150;
+window._emit('scroll');
+assert(!__els['#toolbar'].classList.contains('toolbar-hidden'), 'toolbar stays open before grid crosses top');
+scrollGrid.getBoundingClientRect = () => ({top: -5});
+window.scrollY = 700;
+window._emit('scroll');
+assert(__els['#toolbar'].classList.contains('toolbar-hidden'), 'toolbar hides after grid crosses top');
+window.scrollY = 680;
+window._emit('scroll');
+assert(!__els['#toolbar'].classList.contains('toolbar-hidden'), 'toolbar shows again on upward scroll');
+scrollGrid.getBoundingClientRect = origScrollRect;
+window.scrollY = 0;
 
 // 排序分组：最近看过已看优先、本地时间有本地文件优先，正倒序只影响组内
 const sample = [

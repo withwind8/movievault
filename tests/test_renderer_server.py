@@ -319,6 +319,7 @@ def test_ios_webapp_safe_area_and_whole_page_pull():
     assert "body.style.setProperty('--ptr-y', v)" in html
     # 切换排序后回到首张卡片（紧贴吸顶工具栏下沿）
     assert "toolbar.classList.remove('toolbar-hidden')" in html
+    assert "grid.getBoundingClientRect().top <= 0" in html
     assert "parseFloat(getComputedStyle(toolbar).top)" in html
     assert "window.scrollTo({ top: Math.max(0, window.scrollY + gridRect.top - headerOffset), behavior: 'smooth' })" in html
     # 主流移动端体验加固

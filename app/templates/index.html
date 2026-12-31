@@ -1646,7 +1646,10 @@ function bind(){
       if(Math.abs(dy)<6) return;
       const editing=document.activeElement && /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName);
       if(editing){lastY=y;return;}
-      if(dy>0 && y>120){
+      // 工具栏尚未吸顶（卡片流顶部仍在视口内）时收起会留下原本占位的空白，
+      // 因此必须等卡片流越过视口上沿后再收起；卡片流已越界时保持原有收起/展开表现。
+      const gridAboveTop = grid.getBoundingClientRect().top <= 0;
+      if(dy>0 && y>120 && gridAboveTop){
         if(filterPanel.classList.contains('open')) closeFilterPanel();
         toolbar.classList.add('toolbar-hidden');
       } else if(dy<0 || y<=120){
