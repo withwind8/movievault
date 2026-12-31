@@ -11,6 +11,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). T
 
 ### Changed
 - Login logs and login failure throttling now record the real client IP: direct connections use the peer address; when the request comes from a loopback/private address (Docker gateway or local reverse proxy), `X-Forwarded-For` / `X-Real-IP` are resolved right-to-left to the first public address, and headers from public direct clients are ignored.
+- `docker-compose.yml` now defaults to host networking so both direct and reverse-proxied access log the real client IP; the bridge + port-mapping option is kept commented out for switching, with deployment, configuration, security docs and the env example updated.
 
 ### Fixed
 - Fixed the toolbar collapsing too early on initial upward scroll, which left blank space above the card grid; it now collapses only after the top of the card grid has scrolled past the viewport top.

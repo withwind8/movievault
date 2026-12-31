@@ -47,6 +47,8 @@ docker compose logs -f movievault
 
 容器以 root 读取挂载目录；若读不到文件，请确认宿主机目录对 Docker 可读。`config.yaml` 以只读挂载，`/data` 必须持久化。
 
+`docker-compose.yml` 提供两种网络模式，默认启用 **host 网络模式**（`network_mode: host`）：容器直接使用宿主机网络，应用监听 8080 即宿主机 8080，无需端口映射，直连与反向代理访问都能在登录日志中记录真实客户端 IP。如需改用 **bridge + 端口映射**（例如宿主不支持 host 网络，或需要自定义宿主端口），按文件内注释切换：注释掉 `network_mode: host`，取消 `ports` 两行注释。注意 bridge 模式下 Docker 端口转发（`docker-proxy`）会把不经反代的直连来源地址改写为网桥网关（如 `172.18.0.1`），无法仅靠应用层还原直连真实 IP；经反向代理并透传 `X-Forwarded-For` / `X-Real-IP` 的访问不受影响。
+
 ### Python 直接运行
 
 ```bash
@@ -193,7 +195,7 @@ A：检查 `douban.enabled` 与 `douban.user_id`，查看容器日志中的同�
 A：配置 `poster_overrides` 指向本地图片或外链最稳妥；也可临时把图片命名为 `{subject_id}.webp` 放入 `./data/posters/`（大于 500 字节的有效图片不会被覆盖，但重建数据卷会丢失）。
 
 **Q：端口冲突？**
-A：修改 `.env` 的 `MOVIELIB_HOST_PORT`（如 `8081`）。
+A：默认 host 网络模式下修改 `config.yaml` 的 `server.port`；若改用 bridge + 端口映射模式，则修改 `.env` 的 `MOVIELIB_HOST_PORT`（如 `8081`）。
 
 **Q：换了电影目录路径？**
 A：同步修改 `config.yaml` 的 `library.paths` 与 `.env` 的 `MOVIELIB_MEDIA`，重启后自动检测增删。

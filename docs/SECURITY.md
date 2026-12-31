@@ -8,7 +8,7 @@ MovieVault 会读取并流式提供本地影片文件，部署时须按本说明
 
 - **整站登录**：设置 `auth.password` 后，除 `/login`、`/api/login`、`/api/health` 与可选的 `/api/notify` 外，页面、API、海报、`/media/*` 与 `/subtitles/*` 均需登录。
 - **会话管理**：令牌为 `过期时间.HMAC-SHA256`，密钥由密码派生；修改密码后所有旧会话立即失效。Cookie 为 `HttpOnly; SameSite=Lax; Path=/`，HTTPS 场景下可附加 `Secure`（`auth.cookie_secure: true`）。密码与签名比较使用常量时间比较。
-- **登录限速**：按来源 IP 计数失败，达到 `max_failed_attempts` 后锁定 `lockout_seconds` 并返回 `429` + `Retry-After`；成功登录清零；限速表内存有界且过期条目自动清理。仅当请求来自回环/内网地址（Docker 网关或本机反向代理）时采信 `X-Forwarded-For` / `X-Real-IP` 中的真实客户端 IP；公网直连忽略转发头。登录日志记录解析后的真实客户端 IP。
+- **登录限速**：按来源 IP 计数失败，达到 `max_failed_attempts` 后锁定 `lockout_seconds` 并返回 `429` + `Retry-After`；成功登录清零；限速表内存有界且过期条目自动清理。仅当请求来自回环/内网地址（Docker 网关或本机反向代理）时采信 `X-Forwarded-For` / `X-Real-IP` 中的真实客户端 IP；公网直连忽略转发头。登录日志记录解析后的真实客户端 IP。Docker bridge 端口映射（`docker-proxy`）会把直连来源改写为网桥网关地址，应用层无法还原，推荐使用 `docker-compose.yml` 默认的 host 网络模式。
 - **管理接口鉴权**：`POST /api/sync` 需 `X-Api-Token` 或已登录会话；`POST /api/notify` 需开启 notifier 且校验 `X-Notify-Token`（务必设置非空 token）。请求体上限 64KB，并严格校验 `Content-Length` 与 JSON 字段类型。
 - **路径安全**：`/media/{sid}` 与 `/subtitles/{sid}/{n}.vtt` 只按数据库登记的**相对路径**定位，拒绝绝对路径、`..`、Windows 盘符与符号链接逃逸出 `library.paths`；字幕大小上限 8MB；静态资源使用文件名白名单。
 - **响应安全头**：`X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、`Referrer-Policy: same-origin`、CSP（`default-src 'self'`，仅允许同源资源；为满足内置解码器允许 `wasm-unsafe-eval` 与 `blob:` Worker），登录/退出接口 `Cache-Control: no-store`。

@@ -47,6 +47,8 @@ docker compose logs -f movievault
 
 The container reads mounted directories as root; ensure the host directory is readable by Docker. `config.yaml` is mounted read-only and `/data` must be persistent.
 
+`docker-compose.yml` offers two network modes and enables **host networking** by default (`network_mode: host`): the container shares the host network namespace, so the app listens on host port 8080 without port mapping, and both direct and reverse-proxied requests can log the real client IP. To use **bridge + port mapping** instead (for example on hosts without host networking, or to customize the host port), follow the comments in the file: comment out `network_mode: host` and uncomment the two `ports` lines. Under bridge mode, Docker port forwarding (`docker-proxy`) rewrites the source of direct non-proxied connections to the bridge gateway (e.g. `172.18.0.1`), so the real direct client IP cannot be recovered at the application layer; reverse-proxy traffic that forwards `X-Forwarded-For` / `X-Real-IP` is unaffected.
+
 ### Running with Python Directly
 
 ```bash
@@ -193,7 +195,7 @@ A: Check `douban.enabled` and `douban.user_id`, then inspect the sync summary an
 A: Configure `poster_overrides` pointing to a local file or external URL. You can also place a valid image (>500 bytes) named `{subject_id}.webp` in `./data/posters/`, though that copy is lost if the data volume is recreated.
 
 **Q: Port conflict?**
-A: Change `MOVIELIB_HOST_PORT` in `.env` (e.g. `8081`).
+A: With the default host networking mode, change `server.port` in `config.yaml`; with bridge + port mapping, change `MOVIELIB_HOST_PORT` in `.env` (e.g. `8081`).
 
 **Q: Movie directory path changed?**
 A: Update `library.paths` in `config.yaml` and `MOVIELIB_MEDIA` in `.env`, then restart; additions/removals are detected automatically.

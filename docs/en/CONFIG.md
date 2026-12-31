@@ -80,7 +80,7 @@ The service reads and streams local video files, so **setting an access password
 | `max_failed_attempts` | `5` | Failed attempts per IP before temporary lockout |
 | `lockout_seconds` | `300` | Lockout duration in seconds (429 + `Retry-After`) |
 
-Session tokens are `expiry.HMAC-SHA256` signed with a password-derived key; changing the password invalidates all sessions immediately. Cookie attributes: `HttpOnly; SameSite=Lax; Path=/` (plus `Secure` when `cookie_secure=true`). The failure table is per source IP and memory-bounded; `X-Forwarded-For` / `X-Real-IP` are honored only when the request comes from a loopback/private address (Docker gateway or local reverse proxy); headers from public direct clients are ignored.
+Session tokens are `expiry.HMAC-SHA256` signed with a password-derived key; changing the password invalidates all sessions immediately. Cookie attributes: `HttpOnly; SameSite=Lax; Path=/` (plus `Secure` when `cookie_secure=true`). The failure table is per source IP and memory-bounded; `X-Forwarded-For` / `X-Real-IP` are honored only when the request comes from a loopback/private address (Docker gateway or local reverse proxy); headers from public direct clients are ignored. Note: Docker bridge port mapping (`docker-proxy`) rewrites the source of direct non-proxied connections to the bridge gateway, so it cannot be recovered from request headers; use the host networking mode enabled by default in `docker-compose.yml` to obtain the real direct client IP.
 
 ## scheduler (Scheduling)
 

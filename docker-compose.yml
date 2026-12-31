@@ -13,8 +13,18 @@ services:
     # build: .
     container_name: movievault
     restart: unless-stopped
-    ports:
-      - "${MOVIELIB_HOST_PORT:-8080}:8080"
+
+    # 网络模式二选一（默认启用方式一，方式二已注释）：
+    # 方式一（推荐）：host 网络模式。容器直接使用宿主机网络命名空间，
+    #   应用监听 8080 即宿主机 8080（无需端口映射），直连与反向代理都能记录真实客户端 IP。
+    network_mode: host
+    #
+    # 方式二：bridge + 端口映射。把上面 network_mode 一行注释掉，并取消下面 ports 两行注释。
+    #   注意：Docker 端口映射由 docker-proxy 转发，会把不经反向代理的直连来源地址改写为
+    #   网桥网关（如 172.18.0.1），登录日志无法记录直连真实 IP；经反代并透传
+    #   X-Forwarded-For / X-Real-IP 的访问仍可记录真实 IP。
+    # ports:
+    #   - "${MOVIELIB_HOST_PORT:-8080}:8080"
     volumes:
       # 配置文件（只读挂载）
       - "${MOVIELIB_CONFIG:-./config.yaml}:/app/config.yaml:ro"
