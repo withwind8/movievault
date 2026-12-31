@@ -329,8 +329,22 @@ assert(__els['#toolbar'].classList.contains('toolbar-hidden'), 'toolbar hides af
 window.scrollY = 680;
 window._emit('scroll');
 assert(!__els['#toolbar'].classList.contains('toolbar-hidden'), 'toolbar shows again on upward scroll');
+// 移动端筛选面板打开后因工具栏增高触发滚动锚定，不应把面板/工具栏误收起
+scrollGrid.getBoundingClientRect = () => ({top: -300});
+window.scrollY = 700;
+window._emit('scroll');
+__els['#filterToggle']._emit('click');
+assert(__els['#filterPanel'].classList.contains('open'), 'filter panel opens');
+assert(!__els['#toolbar'].classList.contains('toolbar-hidden'), 'opening filter panel keeps toolbar visible');
+window.scrollY = 922;
+window._emit('scroll');
+assert(__els['#filterPanel'].classList.contains('open'), 'open filter panel survives layout scroll');
+assert(!__els['#toolbar'].classList.contains('toolbar-hidden'), 'toolbar stays visible while filter panel open');
+__els['#filterToggle']._emit('click');
+assert(!__els['#filterPanel'].classList.contains('open'), 'filter panel closes on toggle');
 scrollGrid.getBoundingClientRect = origScrollRect;
 window.scrollY = 0;
+window._emit('scroll');
 
 // 排序分组：最近看过已看优先、本地时间有本地文件优先，正倒序只影响组内
 const sample = [

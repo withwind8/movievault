@@ -1651,6 +1651,9 @@ function bind(){
       const dy=y-lastY;
       loadVisiblePosters();
       if(Math.abs(dy)<6) return;
+      // 移动端展开筛选面板会改变工具栏高度，浏览器滚动锚定会产生一次向下滚动事件；
+      // 面板打开期间不自动收起工具栏/面板，避免刚展开就被误关
+      if(filterPanel.classList.contains('open')){lastY=y;return;}
       const editing=document.activeElement && /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName);
       if(editing){lastY=y;return;}
       // 工具栏尚未吸顶（卡片流顶部仍在视口内）时收起会留下原本占位的空白，
