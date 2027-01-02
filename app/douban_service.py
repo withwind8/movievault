@@ -627,6 +627,29 @@ class DoubanService:
             return
         local_sids = self.store.local_sids()
         manual_sids = {str(v["subject_id"]) for v in self.manual_entries.values()}
+        # 手动条目完全离线：补齐旧库中尚未带类型的手工影片（默认电影），不触发网络
+        for sid, entry in self.manual_entries.items():
+            mov = self.store.get_movie(sid)
+            if not mov:
+                continue
+            media_type = normalize_media_type(
+                entry.get("media_type") or entry.get("subtype") or entry.get("type"),
+                entry.get("is_tv"),
+            ) or "movie"
+            release_date = parse_release_date(entry.get("release_date") or entry.get("pubdate"))
+            changed = False
+            if mov.media_type != media_type:
+                mov.media_type = media_type
+                changed = True
+            if release_date and mov.release_date != release_date:
+                mov.release_date = release_date
+                changed = True
+            if not mov.meta_checked:
+                mov.meta_checked = True
+                changed = True
+            if changed:
+                mov.updated_at = now_str()
+                self.store.upsert_movie(mov)
         todo = [
             m for m in self.store.all_movies()
             if not m.meta_checked and m.subject_id.isdigit() and m.subject_id not in manual_sids

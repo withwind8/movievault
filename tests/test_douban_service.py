@@ -161,6 +161,23 @@ def test_metadata_sync_pauses_after_consecutive_transient_failures(cfg, store, f
     assert store.get_movie("100").meta_checked is False
 
 
+def test_metadata_sync_fills_existing_manual_movie_defaults(cfg, store, fake_http):
+    """升级前创建的 manual_entries 影片沿用离线逻辑补齐默认类型（电影）。"""
+    from app.models import Movie
+    cfg.section("douban")["manual_entries"] = {
+        "manual_x": {"subject_id": "manual_x", "title": "手工电影", "release_date": "2020-05-06"}
+    }
+    store.upsert_movie(Movie(subject_id="manual_x", title="手工电影", source="manual"))
+    http = fake_http()
+    svc = make_service(cfg, store, http)
+    rep = SyncReport()
+    svc.sync_metadata(rep)
+    mov = store.get_movie("manual_x")
+    assert mov.media_type == "movie" and mov.meta_checked is True
+    assert mov.release_date == "2020-05-06"
+    assert http.calls == []
+
+
 def test_manual_entry_media_type_defaults_movie(tmp_path, cfg, store, fake_http):
     from app.models import LocalFile
     svc = make_service(cfg, store, fake_http())
