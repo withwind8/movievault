@@ -7,7 +7,8 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). T
 ## [Unreleased]
 
 ### Fixed
-- Fixed upgrade migrations stopping early on the old fingerprint and re-fetching only the first two pages of watched/wish records: forced syncs and migrations now page through the full list, incomplete pulls no longer record migration completion or sync state so the next sync retries automatically, and metadata backfill skips entries that Douban rejects with 400/404 (marking them checked) instead of blocking the remaining titles.
+- Fixed upgrade migrations stopping early on the old fingerprint and re-fetching only the first two pages of watched/wish records: forced syncs and migrations now page through the full list, and incomplete pulls no longer record migration completion or sync state so the next sync retries automatically.
+- Fixed bulk media-type backfill hitting Douban's detail-API IP rate limit (HTTP 400 `subject_ip_rate_limit`): type backfill now uses the `subject_abstract` endpoint (which reliably returns `subtype`/`is_tv` without bulk rate limiting), and failures stay unchecked for the next retry.
 
 ### Changed
 - "Recently watched" and "Recently wished" now sort by second-precision record timestamps (deterministic order even for multiple records on the same day); dates in the UI are still displayed at day precision. The first online sync after upgrading automatically re-fetches watched and wish records once to fill in precise timestamps.

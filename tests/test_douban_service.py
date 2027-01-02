@@ -110,57 +110,40 @@ def test_interest_to_movie_media_type_and_metadata_sync(cfg, store, fake_http):
     mov = interest_to_movie(tv)
     assert mov.media_type == "tv" and mov.meta_checked is True
     assert mov.release_date == "2023-11-20"
-    # 旧库缺少类型/详情的影片：按需抓详情补齐类型与上映日期并标记已检查
+    # 旧库缺少类型的影片：用 subject_abstract 补齐类型并标记已检查
     store.upsert_movie(__import__("app").models.Movie(subject_id="32", title="旧电影", meta_checked=False))
-    http = fake_http(details={"32": {"id": "32", "subtype": "movie", "is_tv": False,
-                                     "pubdate": "2000-03-04(中国大陆)"}})
+    http = fake_http(abstracts={"32": {"title": "旧电影", "subtype": "Movie", "is_tv": False}})
     svc = make_service(cfg, store, http)
     rep = SyncReport()
     svc.sync_metadata(rep)
     assert rep.metadata_refreshed == 1
+    assert ("abstract", "32") in http.calls
+    assert not any(c[0] == "detail" for c in http.calls)
     m = store.get_movie("32")
     assert m.media_type == "movie" and m.meta_checked is True
-    assert m.release_date == "2000-03-04"
     # 再次同步不重复请求
     http.calls.clear()
     svc.sync_metadata(rep)
-    assert ("detail", "32") not in http.calls
-    # 详情失败时不标记 checked，留待下次重试
+    assert ("abstract", "32") not in http.calls
+    # 摘要失败时不标记 checked，留待下次重试
     store.upsert_movie(__import__("app").models.Movie(subject_id="33", title="失败", meta_checked=False))
     rep2 = SyncReport()
     svc.sync_metadata(rep2)
     assert store.get_movie("33").meta_checked is False
 
 
-def test_metadata_sync_skips_permanent_400_and_continues(cfg, store, fake_http):
-    """豆瓣明确返回 400 的失效条目不应阻断后续影片的元数据补齐。"""
+def test_metadata_sync_recognizes_tv_from_abstract(cfg, store, fake_http):
+    """摘要返回 uppercase TV 时也能识别为剧集，且不请求 rexxar 详情（避免限流）。"""
     from app.models import Movie
-    bad = ("1294209", "1294833", "1294990", "1295038", "1295586")
-    for sid in bad:
-        store.upsert_movie(Movie(subject_id=sid, title="失效" + sid, meta_checked=False))
-    store.upsert_movie(Movie(subject_id="1296000", title="有效", meta_checked=False))
-    http = fake_http(details={"1296000": {"id": "1296000", "subtype": "movie", "is_tv": False,
-                                          "pubdate": "2001-02-03(中国大陆)"}})
-    orig = http.movie_detail
-
-    def detail(sid):
-        http.calls.append(("detail", sid))
-        if sid != "1296000":
-            http.last_status = 400
-            return None
-        http.last_status = 200
-        return orig(sid)
-
-    http.movie_detail = detail
+    store.upsert_movie(Movie(subject_id="26302614", title="请回答1988", meta_checked=False))
+    http = fake_http(abstracts={"26302614": {"title": "请回答1988", "subtype": "TV", "is_tv": True}})
     svc = make_service(cfg, store, http)
     rep = SyncReport()
     svc.sync_metadata(rep)
     assert rep.metadata_refreshed == 1
-    assert not any("连续失败" in e for e in rep.errors)
-    for sid in bad:
-        assert store.get_movie(sid).meta_checked is True
-    mov = store.get_movie("1296000")
-    assert mov.media_type == "movie" and mov.release_date == "2001-02-03"
+    mov = store.get_movie("26302614")
+    assert mov.media_type == "tv" and mov.meta_checked is True
+    assert not any(c[0] == "detail" for c in http.calls)
 
 
 def test_metadata_sync_pauses_after_consecutive_transient_failures(cfg, store, fake_http):
@@ -168,14 +151,13 @@ def test_metadata_sync_pauses_after_consecutive_transient_failures(cfg, store, f
     from app.models import Movie
     for i in range(6):
         store.upsert_movie(Movie(subject_id=str(100 + i), title=f"片{i}", meta_checked=False))
-    http = fake_http(details={})
-    http.last_status = None
+    http = fake_http(abstracts={})
     svc = make_service(cfg, store, http)
     rep = SyncReport()
     svc.sync_metadata(rep)
     assert rep.metadata_refreshed == 0
     assert any("连续失败" in e for e in rep.errors)
-    assert ("detail", "100") in http.calls and ("detail", "105") not in http.calls
+    assert ("abstract", "100") in http.calls and ("abstract", "105") not in http.calls
     assert store.get_movie("100").meta_checked is False
 
 

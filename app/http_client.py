@@ -104,8 +104,6 @@ class DoubanHTTP:
         self._lock = threading.RLock()
         self._empty_streak = 0
         self._last_request = 0.0
-        # 最近一次请求收到的 HTTP 状态码（供上层区分 400/404 永久失败与网络/限流失败）
-        self.last_status: Optional[int] = None
         # 生产环境建议保留证书校验；关闭仅用于部分精简容器缺少 CA 证书的场景。
         self._ctx = ssl.create_default_context()
         if str(os.environ.get("MOVIEVAULT_INSECURE_SSL", "")).lower() in ("1", "true", "yes"):
@@ -155,7 +153,6 @@ class DoubanHTTP:
             headers.update(extra_headers)
         last_exc: Optional[Exception] = None
         for attempt in range(self.retries):
-            self.last_status = None
             if respect_circuit:
                 self._cooldown_if_needed()
             self._pace()
@@ -165,7 +162,6 @@ class DoubanHTTP:
                     return resp.read()
             except urllib.error.HTTPError as exc:
                 last_exc = exc
-                self.last_status = exc.code
                 if exc.code in (403, 429):
                     wait = self.backoff * (2 ** attempt) + random.uniform(0, self.jitter)
                     log_line("net", f"豆瓣限流 HTTP {exc.code}（第 {attempt + 1}/{self.retries} 次）: {_safe_url(url)}，退避 {wait:.1f}s")

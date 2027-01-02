@@ -26,8 +26,9 @@ from .scanner import diff_files, scan_paths
 TIME_PRECISION_VERSION = "2"
 # 元数据补齐的迁移版本：版本变化时强制重拉一次已看/想看，并重查本地独占影片详情
 # v2：补充上映日期（release_date）解析
-# v3：完整重拉已看/想看以覆盖全部影片类型与上映日期，并跳过豆瓣 400 永久失败条目
-META_VERSION = "3"
+# v3：完整重拉已看/想看以覆盖全部影片类型与上映日期
+# v4：补齐改用 subject_abstract 获取类型，修复 rexxar 详情批量请求触发 IP 限流
+META_VERSION = "4"
 
 
 @dataclass

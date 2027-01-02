@@ -617,7 +617,12 @@ class DoubanService:
 
     # ---------------------------- 元数据补齐 ------------------------------
     def sync_metadata(self, report: SyncReport, *, max_items: int = 300) -> None:
-        """为缺少类型/上映日期的影片按需抓取 rexxar 详情补齐（限量，失败留待下次重试）。"""
+        """为缺少类型的影片按需抓取 subject_abstract 补齐（限量，失败留待下次重试）。
+
+        使用桌面端 subject_abstract（含 subtype / is_tv），避免批量请求 rexxar
+        电影详情触发 IP 限流（HTTP 400 subject_ip_rate_limit）。上映日期优先来自
+        已看/想看条目的 pubdate，缺失时前端年份排序回退年份。
+        """
         if not self.enabled:
             return
         local_sids = self.store.local_sids()
@@ -633,31 +638,17 @@ class DoubanService:
         done = 0
         consecutive_failures = 0
         for mov in todo[:max(0, max_items)]:
-            detail = self.http.movie_detail(mov.subject_id)
-            if not detail:
-                status = getattr(self.http, "last_status", None)
-                if status in (400, 404, 410):
-                    # 豆瓣明确判定条目不存在/不可访问：标记已检查，避免每次同步
-                    # 卡在同一条目上反复请求；类型/上映日期留空，回退年份排序。
-                    mov.meta_checked = True
-                    mov.updated_at = now_str()
-                    self.store.upsert_movie(mov)
-                    consecutive_failures = 0
-                    continue
+            sub = self.http.abstract(mov.subject_id)
+            if not sub:
                 consecutive_failures += 1
                 if consecutive_failures >= 5:
                     report.errors.append("元数据补齐连续失败，已暂停本次补齐")
                     break
                 continue
             consecutive_failures = 0
-            media_type = normalize_media_type(detail.get("subtype"), detail.get("is_tv"))
+            media_type = normalize_media_type(sub.get("subtype"), sub.get("is_tv"))
             if media_type:
                 mov.media_type = media_type
-            release_date = parse_release_date(
-                detail.get("pubdate") or detail.get("pubdates") or detail.get("release_date")
-            )
-            if release_date:
-                mov.release_date = release_date
             mov.meta_checked = True
             mov.updated_at = now_str()
             self.store.upsert_movie(mov)
