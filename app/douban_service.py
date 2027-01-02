@@ -27,7 +27,7 @@ from .http_client import DoubanHTTP, is_image_bytes
 from .matcher import (
     _cover_url_of, infer_languages, manual_entry_for_path, norm_regions,
     normalize_media_type, normalize_poster_url, override_sid, parse_abstract,
-    photo_page_image_url, pick_best, poster_download_url,
+    parse_release_date, photo_page_image_url, pick_best, poster_download_url,
 )
 from .logutil import log as log_line
 from .models import LocalFile, Movie, WatchedRecord, WishRecord
@@ -181,6 +181,7 @@ def interest_to_movie(it: Dict[str, Any], *, sync_my_rating: bool = True) -> Opt
         cover_url=pic,
         url=s.get("url") or f"https://movie.douban.com/subject/{sid}/",
         media_type=normalize_media_type(s.get("subtype"), s.get("is_tv")),
+        release_date=parse_release_date(s.get("pubdate")),
         meta_checked=True,
         source="douban", updated_at=now_str(),
     )
@@ -424,6 +425,11 @@ class DoubanService:
         media_type = normalize_media_type(detail.get("subtype"), detail.get("is_tv"))
         if media_type:
             data["media_type"] = media_type
+        release_date = parse_release_date(
+            detail.get("pubdate") or detail.get("pubdates") or detail.get("release_date")
+        )
+        if release_date:
+            data["release_date"] = release_date
         data["meta_checked"] = True
         return detail
 
@@ -464,6 +470,9 @@ class DoubanService:
                 entry.get("media_type") or entry.get("subtype") or entry.get("type"),
                 entry.get("is_tv"),
             ) or "movie",
+            "release_date": parse_release_date(
+                entry.get("release_date") or entry.get("pubdate")
+            ),
             "meta_checked": True,
             "source": "manual",
             "updated_at": now_str(),
@@ -626,6 +635,11 @@ class DoubanService:
             media_type = normalize_media_type(detail.get("subtype"), detail.get("is_tv"))
             if media_type:
                 mov.media_type = media_type
+            release_date = parse_release_date(
+                detail.get("pubdate") or detail.get("pubdates") or detail.get("release_date")
+            )
+            if release_date:
+                mov.release_date = release_date
             mov.meta_checked = True
             mov.updated_at = now_str()
             self.store.upsert_movie(mov)

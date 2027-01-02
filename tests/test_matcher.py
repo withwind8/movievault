@@ -5,8 +5,8 @@ import pytest
 
 from app.matcher import (
     infer_languages, is_plausible_candidate, manual_entry_for_path, norm_regions,
-    normalize_media_type, override_sid, parse_abstract, pick_best, poster_download_url,
-    score_candidate,
+    normalize_media_type, override_sid, parse_abstract, parse_release_date, pick_best,
+    poster_download_url, score_candidate,
 )
 from app.scanner import ParsedName
 
@@ -102,6 +102,17 @@ def test_normalize_media_type_and_abstract_subtype():
     assert m["media_type"] == "tv" and m["meta_checked"] is False
     m2 = parse_abstract("2", {"title": "某电影", "release_year": "2024", "subtype": "Movie", "is_tv": False})
     assert m2["media_type"] == "movie"
+
+
+def test_parse_release_date_picks_earliest():
+    """上映日期解析：支持带地区后缀的字符串/列表，多个日期取最早。"""
+    assert parse_release_date("1998-04-03(中国大陆)") == "1998-04-03"
+    assert parse_release_date(["1998-04-03(中国大陆)", "1997-12-19(美国)"]) == "1997-12-19"
+    assert parse_release_date("2001-02-30(无效)") == ""
+    assert parse_release_date(None) == "" and parse_release_date([]) == ""
+    m = parse_abstract("3", {"title": "某片", "release_year": "1998",
+                             "pubdate": ["1998-04-03(中国大陆)", "1997-12-19(美国)"]})
+    assert m["release_date"] == "1997-12-19"
 
 
 def test_poster_download_url_keeps_external_links():

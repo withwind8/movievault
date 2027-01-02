@@ -118,6 +118,14 @@ def test_render_media_type_field_and_filter(cfg, store, template):
     assert 'key:\'type\'' in html and "media_type==='tv'" in html
 
 
+def test_render_release_date_field(cfg, store, template):
+    store.upsert_movie(Movie(subject_id="41", title="有日期", year=1999, release_date="1999-10-01"))
+    store.upsert_local_file(LocalFile(path="a.mp4", subject_id="41"))
+    r = make_renderer(cfg, store, template)
+    data = json.loads(r.data_json())
+    assert data[0]["release_date"] == "1999-10-01"
+
+
 def test_render_non_playable_when_only_watched(cfg, store, template):
     store.upsert_movie(Movie(subject_id="8", title="仅记录影片"))
     store.upsert_watched(WatchedRecord(subject_id="8", title="仅记录影片", my_rating=4))

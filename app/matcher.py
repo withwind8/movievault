@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import datetime
 import re
 from difflib import SequenceMatcher
 from typing import Any, Dict, List, Optional, Tuple
@@ -83,6 +84,32 @@ def normalize_media_type(subtype: Any = None, is_tv: Any = None) -> str:
     if is_tv is False:
         return "movie"
     return ""
+
+
+_RELEASE_DATE_RE = re.compile(r"(\d{4})\s*[-/.年]\s*(\d{1,2})\s*[-/.月]\s*(\d{1,2})")
+
+
+def parse_release_date(value: Any) -> str:
+    """解析豆瓣上映日期字段（可能为字符串或多地区列表），返回最早日期的 ``YYYY-MM-DD``。
+
+    常见输入：``"1998-04-03(中国大陆)"``、``["1998-04-03(中国大陆)", "1997-12-19(美国)"]``；
+    无法解析出完整日期时返回空串。
+    """
+    if value is None:
+        return ""
+    items = value if isinstance(value, (list, tuple, set)) else [value]
+    dates: List[datetime.date] = []
+    for item in items:
+        if isinstance(item, dict):
+            text = item.get("date") or item.get("pubdate") or item.get("release_date") or ""
+        else:
+            text = str(item or "")
+        for m in _RELEASE_DATE_RE.finditer(text):
+            try:
+                dates.append(datetime.date(int(m.group(1)), int(m.group(2)), int(m.group(3))))
+            except ValueError:
+                continue
+    return min(dates).isoformat() if dates else ""
 
 
 def _year_of(cand: Dict[str, Any]) -> Optional[int]:
@@ -296,6 +323,9 @@ def parse_abstract(subject_id: str, sub: Dict[str, Any], *, filename: str = "",
         "duration": sub.get("duration") or "",
         "summary": short.get("content", "") if isinstance(short, dict) else "",
         "media_type": normalize_media_type(sub.get("subtype"), sub.get("is_tv")),
+        "release_date": parse_release_date(
+            sub.get("pubdate") or sub.get("pubdates") or sub.get("release_date")
+        ),
         "meta_checked": False,
         "source": source,
     }

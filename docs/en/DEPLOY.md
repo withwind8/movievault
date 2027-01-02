@@ -156,6 +156,8 @@ douban:
       summary: "Zhou Hao's documentary about Datong, also known as The Chinese Mayor."
 ```
 
+Optional manual entry fields: `media_type` (`movie` / `tv`, default `movie`) and `release_date` (`YYYY-MM-DD`, use the earliest date when there are multiple release dates).
+
 Manual entries never call Douban details or rating refresh; ratings stay blank rather than borrowing scores from other sites.
 
 ### Scenario C: Poster fetch fails

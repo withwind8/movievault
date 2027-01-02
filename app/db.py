@@ -40,7 +40,8 @@ CREATE TABLE IF NOT EXISTS movies (
     source TEXT NOT NULL DEFAULT 'douban',
     updated_at TEXT NOT NULL DEFAULT '',
     media_type TEXT NOT NULL DEFAULT '',
-    meta_checked INTEGER NOT NULL DEFAULT 0
+    meta_checked INTEGER NOT NULL DEFAULT 0,
+    release_date TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_movies_rating ON movies(rating);
 CREATE INDEX IF NOT EXISTS idx_movies_year ON movies(year);
@@ -116,6 +117,8 @@ class Store:
                 conn.execute("ALTER TABLE movies ADD COLUMN media_type TEXT NOT NULL DEFAULT ''")
             if "meta_checked" not in cols:
                 conn.execute("ALTER TABLE movies ADD COLUMN meta_checked INTEGER NOT NULL DEFAULT 0")
+            if "release_date" not in cols:
+                conn.execute("ALTER TABLE movies ADD COLUMN release_date TEXT NOT NULL DEFAULT ''")
 
     def _connect(self) -> sqlite3.Connection:
         conn = getattr(self._local, "conn", None)
@@ -169,8 +172,8 @@ class Store:
     def upsert_movie(self, movie: Movie, *, conn: Optional[sqlite3.Connection] = None) -> None:
         sql = (
             "INSERT INTO movies(subject_id,title,original_title,year,rating,rating_count,genres,countries,"
-            "languages,directors,actors,cover_url,url,duration,summary,source,updated_at,media_type,meta_checked) "
-            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
+            "languages,directors,actors,cover_url,url,duration,summary,source,updated_at,media_type,meta_checked,"
+            "release_date) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
             "ON CONFLICT(subject_id) DO UPDATE SET "
             "title=excluded.title, original_title=excluded.original_title, year=excluded.year, "
             "rating=excluded.rating, rating_count=excluded.rating_count, genres=excluded.genres, "
@@ -178,7 +181,9 @@ class Store:
             "actors=excluded.actors, cover_url=excluded.cover_url, url=excluded.url, "
             "duration=excluded.duration, summary=excluded.summary, source=excluded.source, "
             "updated_at=excluded.updated_at, media_type=excluded.media_type, "
-            "meta_checked=excluded.meta_checked"
+            "meta_checked=excluded.meta_checked, "
+            "release_date=CASE WHEN excluded.release_date<>'' THEN excluded.release_date "
+            "ELSE movies.release_date END"
         )
         if conn is not None:
             conn.execute(sql, movie.to_params())
@@ -463,6 +468,7 @@ class Store:
             "my_date": w.my_date if w else "",
             "comment": w.comment if w else "",
             "media_type": val("media_type", ""),
+            "release_date": val("release_date", ""),
             "files": files,
             "folder": folder_list[0] if folder_list else "",
             "folders": folder_list,

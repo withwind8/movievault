@@ -58,14 +58,16 @@ def test_sync_metadata_stage_fills_media_type_for_existing_movie(cfg, store, fak
     store.upsert_local_file(LocalFile(path="old_tv.mkv", subject_id="55"))
     http = fake_http(interests={0: {"total": 0, "interests": []}},
                      wish_interests={0: {"total": 0, "interests": []}},
-                     details={"55": {"id": "55", "subtype": "tv", "is_tv": True}})
+                     details={"55": {"id": "55", "subtype": "tv", "is_tv": True,
+                    "pubdate": ["2020-01-05(中国大陆)", "2019-11-30(美国)"]}})
     engine = SyncEngine(cfg, store, http, DoubanService(cfg, store, http), DummyRenderer())
     outcome = engine.run(mode="online")
     assert outcome.ok
     assert outcome.report.metadata_refreshed == 1
     mov = store.get_movie("55")
     assert mov.media_type == "tv" and mov.meta_checked is True
-    assert store.get_state("meta_version") == "1"
+    assert mov.release_date == "2019-11-30"
+    assert store.get_state("meta_version") == "2"
 
 
 def test_sync_logs_no_change(cfg, store, fake_http):

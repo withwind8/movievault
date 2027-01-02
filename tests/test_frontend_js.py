@@ -292,6 +292,19 @@ state.sortDir = 'asc';
 assert(sortList(wishSortSample.slice()).map(x=>x.title).join(',') === 'B,C,A', 'wish asc reverses wish group');
 state.sort = 'rating'; state.sortDir = 'desc';
 
+// 年份排序精确到上映日期：同一年按 release_date 排，没有日期的回退年份
+const yearSortSample = [
+  {title:'晚', year:2020, release_date:'2020-08-01', rating:8},
+  {title:'早', year:2020, release_date:'2020-02-01', rating:7},
+  {title:'旧', year:2019, release_date:'2019-12-01', rating:6},
+  {title:'仅年', year:2020, release_date:'', rating:5},
+];
+state.sort = 'year'; state.sortDir = 'asc';
+assert(sortList(yearSortSample.slice()).map(x=>x.title).join(',') === '旧,仅年,早,晚', 'year asc sorts by release date with fallback');
+state.sortDir = 'desc';
+assert(sortList(yearSortSample.slice()).map(x=>x.title).join(',') === '晚,早,仅年,旧', 'year desc sorts by release date with fallback');
+state.sort = 'rating'; state.sortDir = 'desc';
+
 // 精确时间排序：同一天内按具体时分秒排序，界面仍只显示到天
 const timeSortSample = [
   {title:'早', watched:true, my_date:'2024-05-01 08:15:30', rating:8},

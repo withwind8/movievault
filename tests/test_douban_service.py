@@ -106,17 +106,21 @@ def test_interest_to_movie_media_type_and_metadata_sync(cfg, store, fake_http):
     from app.douban_service import interest_to_movie
     tv = interest("31", title="某剧")
     tv["subject"]["subtype"] = "tv"
+    tv["subject"]["pubdate"] = ["2024-05-01(中国大陆)", "2023-11-20(美国)"]
     mov = interest_to_movie(tv)
     assert mov.media_type == "tv" and mov.meta_checked is True
-    # 旧库缺少类型/详情的影片：按需抓详情补齐类型并标记已检查
+    assert mov.release_date == "2023-11-20"
+    # 旧库缺少类型/详情的影片：按需抓详情补齐类型与上映日期并标记已检查
     store.upsert_movie(__import__("app").models.Movie(subject_id="32", title="旧电影", meta_checked=False))
-    http = fake_http(details={"32": {"id": "32", "subtype": "movie", "is_tv": False}})
+    http = fake_http(details={"32": {"id": "32", "subtype": "movie", "is_tv": False,
+                                     "pubdate": "2000-03-04(中国大陆)"}})
     svc = make_service(cfg, store, http)
     rep = SyncReport()
     svc.sync_metadata(rep)
     assert rep.metadata_refreshed == 1
     m = store.get_movie("32")
     assert m.media_type == "movie" and m.meta_checked is True
+    assert m.release_date == "2000-03-04"
     # 再次同步不重复请求
     http.calls.clear()
     svc.sync_metadata(rep)
@@ -133,8 +137,9 @@ def test_manual_entry_media_type_defaults_movie(tmp_path, cfg, store, fake_http)
     svc = make_service(cfg, store, fake_http())
     data = svc._manual_movie("manual_x", {"subject_id": "manual_x", "title": "手工电影"})
     assert data["media_type"] == "movie" and data["meta_checked"] is True
-    data2 = svc._manual_movie("manual_y", {"subject_id": "manual_y", "title": "手工剧", "media_type": "tv"})
-    assert data2["media_type"] == "tv"
+    data2 = svc._manual_movie("manual_y", {"subject_id": "manual_y", "title": "手工剧",
+                                           "media_type": "tv", "release_date": "1999-10-01"})
+    assert data2["media_type"] == "tv" and data2["release_date"] == "1999-10-01"
 
 
 def test_match_local_with_override(cfg, store, fake_http):

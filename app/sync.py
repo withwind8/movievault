@@ -23,8 +23,9 @@ from .scanner import diff_files, scan_paths
 # 一次性迁移标记：早期版本只保存到天的记录时间；升级后首次线上同步强制重拉
 # 已看与想看记录，回填精确到秒的时间戳（旧日期格式仍可正常参与排序）。
 TIME_PRECISION_VERSION = "1"
-# 类型等元数据补齐的迁移版本：版本变化时强制重拉一次已看/想看，并重查本地独占影片详情
-META_VERSION = "1"
+# 元数据补齐的迁移版本：版本变化时强制重拉一次已看/想看，并重查本地独占影片详情
+# v2：补充上映日期（release_date）解析
+META_VERSION = "2"
 
 
 @dataclass

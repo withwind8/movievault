@@ -27,7 +27,7 @@ FRONTEND_FIELDS = (
     "genres", "countries", "languages", "directors", "actors", "duration",
     "cover", "query_cn", "query_en", "local", "watched", "wish", "wish_date",
     "wish_comment", "my_rating", "my_date", "comment", "folders", "file_mtime",
-    "subtitles", "file_size", "playable", "media_type",
+    "subtitles", "file_size", "playable", "media_type", "release_date",
 )
 
 

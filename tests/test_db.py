@@ -134,9 +134,22 @@ def test_movie_media_type_persists_and_migrates_old_db(tmp_path):
     s = Store(old)
     old_movie = s.get_movie("1")
     assert old_movie.media_type == "" and old_movie.meta_checked is False
-    s.upsert_movie(Movie(subject_id="2", title="新剧", media_type="tv", meta_checked=True))
+    assert old_movie.release_date == ""
+    s.upsert_movie(Movie(subject_id="2", title="新剧", media_type="tv", meta_checked=True,
+                         release_date="1999-10-01"))
     assert s.get_movie("2").media_type == "tv" and s.get_movie("2").meta_checked is True
+    assert s.get_movie("2").release_date == "1999-10-01"
+    # 后续以空日期 upsert 不覆盖已有上映日期
+    s.upsert_movie(Movie(subject_id="2", title="新剧", media_type="tv", meta_checked=True))
+    assert s.get_movie("2").release_date == "1999-10-01"
     s.close()
+
+
+def test_build_movies_view_exposes_release_date(store):
+    store.upsert_movie(Movie(subject_id="1", title="片", year=1999, release_date="1999-10-01"))
+    store.upsert_local_file(LocalFile(path="a.mp4", subject_id="1"))
+    row = store.build_movies_view()[0]
+    assert row["release_date"] == "1999-10-01"
 
 
 def test_wish_records_and_view(store):

@@ -50,7 +50,7 @@ The view outputs only titles with a local file, a watched record or a wish recor
 1. **Watched / wish entries**: fetch page 0 and compare `(total, top fingerprint)`; no change means zero extra requests. Otherwise fetch pages until a page is entirely known with matching fingerprints; never delete records if fetch coverage is below 90%. Watched uses `status=done`; wish uses `status=mark`.
 2. **Local files**: diff relative path sets; new files try manual/authoritative IDs first, else search + strict validation; existing files refresh size/mtime only; override changes correct existing mismatches.
 3. **Ratings**: watched titles update with their records; local-only titles refresh every `rating_refresh_days`; synthetic manual IDs are skipped.
-4. **Metadata backfill**: fetch Douban details for existing titles whose metadata (such as media type) has not been checked yet (per-run cap, pauses after consecutive failures).
+4. **Metadata backfill**: fetch Douban details for existing titles whose metadata (such as media type and release date) has not been checked yet (per-run cap, pauses after consecutive failures); the release date is the earliest date across regions.
 5. **Posters**: local `poster_overrides` → external `poster_overrides` → Douban details → optional TMDB; magic-byte validation, atomic write, immediate `cover_url` write-back.
 6. **Cleanup & rebuild**: prune orphan metadata and posters, rebuild `index.html`.
 
