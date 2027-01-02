@@ -20,6 +20,10 @@ from .logutil import log as log_line
 from .renderer import Renderer
 from .scanner import diff_files, scan_paths
 
+# 一次性迁移标记：早期版本只保存到天的记录时间；升级后首次线上同步强制重拉
+# 已看与想看记录，回填精确到秒的时间戳（旧日期格式仍可正常参与排序）。
+TIME_PRECISION_VERSION = "1"
+
 
 @dataclass
 class SyncOutcome:
@@ -185,11 +189,14 @@ class SyncEngine:
                 self.douban.reconcile_overrides(report)
                 mark("本地统计与覆盖纠正")
 
-            # 2) 豆瓣已看 + 评分（增量）
+            # 2) 豆瓣已看 + 想看 + 评分（增量）
+            time_migrate = False
             if do_online:
-                self.douban.sync_watched(report, force=force)
+                time_migrate = self.store.get_state("time_precision_version", "") != TIME_PRECISION_VERSION
+                force_online = force or time_migrate
+                self.douban.sync_watched(report, force=force_online)
                 mark("豆瓣已看")
-                self.douban.sync_wish(report, force=force)
+                self.douban.sync_wish(report, force=force_online)
                 mark("豆瓣想看")
                 self.douban.refresh_ratings(report, force=force)
                 mark("豆瓣评分")
@@ -214,6 +221,10 @@ class SyncEngine:
             states = {"last_sync": now_str()}
             if local_count is not None:
                 states["local_files"] = local_count
+            if time_migrate and not any(
+                "无法获取已看记录" in e or "无法获取想看记录" in e for e in report.errors
+            ):
+                states["time_precision_version"] = TIME_PRECISION_VERSION
             self.store.set_states(states)
             report.finished_at = now_str()
             outcome = SyncOutcome(ok=True, report=report)

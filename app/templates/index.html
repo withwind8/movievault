@@ -573,6 +573,8 @@ let pendingSeek = null;
 const PROGRESS_KEY = 'movievault_progress_v1';
 const PREF_KEY = 'movievault_player_pref_v1';
 const esc = s => String(s==null?'':s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+// 记录时间精确到秒用于排序；界面统一只展示到天
+const dayOf = s => String(s||'').slice(0,10);
 const FILTER_KEYS = ['watch','local','rating','my_rating','decade','country','lang','genre','folder'];
 const SORTS = ['rating','mine','year','title','watched','wish','mtime'];
 
@@ -937,12 +939,12 @@ function cardHTML(m){
   const showOrig=origRaw && origRaw !== String(m.year||'') && !/^(19|20)\d{2}$/.test(origRaw);
   const orig=showOrig?`<div class="orig">${esc(origRaw)}</div>`:'';
   const myStars=m.my_rating?`<span class="mine-stars">${'★'.repeat(m.my_rating)}${'☆'.repeat(Math.max(0,5-m.my_rating))}</span>`:'';
-  const myDate=m.my_date?`<span class="mine-date">${esc(m.my_date)}</span>`:'';
+  const myDate=m.my_date?`<span class="mine-date">${esc(dayOf(m.my_date))}</span>`:'';
   const mineBox=m.watched?`<div class="mine-box"><span class="mine-tag">✓ 已看</span>${myStars}${myDate}</div>`:'';
-  const wishDate=m.wish_date?`<span class="mine-date">${esc(m.wish_date)}</span>`:'';
+  const wishDate=m.wish_date?`<span class="mine-date">${esc(dayOf(m.wish_date))}</span>`:'';
   const wishBox=(!m.watched && m.wish)?`<div class="mine-box wish-box"><span class="mine-tag">♡ 想看</span>${wishDate}</div>`:'';
   const myComment=(m.watched && m.comment)?`<div class="mine-comment" title="${esc(m.comment)}">“${esc(m.comment)}”</div>`:'';
-  const tip=`${title}${m.watched?' · 已看'+(m.my_date?' '+m.my_date:''):(m.wish?' · 想看'+(m.wish_date?' '+m.wish_date:''):'')}${m.local?' · 本地可看':''}`;
+  const tip=`${title}${m.watched?' · 已看'+(m.my_date?' '+dayOf(m.my_date):''):(m.wish?' · 想看'+(m.wish_date?' '+dayOf(m.wish_date):''):'')}${m.local?' · 本地可看':''}`;
   const doubanUrl = m.url || (/^\d+$/.test(m.subject_id||'') ? `https://movie.douban.com/subject/${encodeURIComponent(m.subject_id)}/` : '');
   const link = doubanUrl ? `href="${esc(doubanUrl)}" target="_blank" rel="noopener"` : '';
   const playBar=m.playable?`<div class="play-bar"><span class="play-btn" role="button" tabindex="0" data-play="${esc(m.subject_id)}" aria-label="播放 ${title}">▶ 播放</span></div>`:'';
@@ -1041,7 +1043,7 @@ function movieMetaHTML(m){
   if((m.genres||[]).length) parts.push(esc(m.genres.slice(0,4).join(' / ')));
   if(m.watched){
     const stars = m.my_rating ? ' ' + '★'.repeat(m.my_rating) : '';
-    parts.push(`<span class="pm-mine">✓ 已看${stars}${m.my_date ? ' ' + esc(m.my_date) : ''}</span>`);
+    parts.push(`<span class="pm-mine">✓ 已看${stars}${m.my_date ? ' ' + esc(dayOf(m.my_date)) : ''}</span>`);
   }
   return parts.join('<span class="pm-sep">·</span>');
 }

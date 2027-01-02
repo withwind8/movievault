@@ -283,14 +283,30 @@ assert(__els['#resultInfo'].innerHTML.includes('0'), 'wish filter applies agains
 state.watch = ''; render();
 const wishSortSample = [
   {title:'A', wish:false, rating:8},
-  {title:'B', wish:true, wish_date:'2024-01-01', rating:7},
-  {title:'C', wish:true, wish_date:'2024-03-01', rating:6},
+  {title:'B', wish:true, wish_date:'2024-01-01 08:00:00', rating:7},
+  {title:'C', wish:true, wish_date:'2024-03-01 09:00:00', rating:6},
 ];
 state.sort = 'wish'; state.sortDir = 'desc';
 assert(sortList(wishSortSample.slice()).map(x=>x.title).join(',') === 'C,B,A', 'wish desc puts latest wish first');
 state.sortDir = 'asc';
 assert(sortList(wishSortSample.slice()).map(x=>x.title).join(',') === 'B,C,A', 'wish asc reverses wish group');
 state.sort = 'rating'; state.sortDir = 'desc';
+
+// 精确时间排序：同一天内按具体时分秒排序，界面仍只显示到天
+const timeSortSample = [
+  {title:'早', watched:true, my_date:'2024-05-01 08:15:30', rating:8},
+  {title:'晚', watched:true, my_date:'2024-05-01 23:40:05', rating:7},
+  {title:'中', watched:true, my_date:'2024-05-01 12:00:00', rating:6},
+];
+state.sort = 'watched'; state.sortDir = 'desc';
+assert(sortList(timeSortSample.slice()).map(x=>x.title).join(',') === '晚,中,早', 'watched sorts by exact timestamp desc');
+state.sortDir = 'asc';
+assert(sortList(timeSortSample.slice()).map(x=>x.title).join(',') === '早,中,晚', 'watched sorts by exact timestamp asc');
+state.sort = 'rating'; state.sortDir = 'desc';
+const dayCard = cardHTML({subject_id:'79', title:'精确时间', watched:true, my_date:'2024-05-01 23:40:05', wish_date:'2024-05-02 01:02:03', wish:true});
+assert(dayCard.includes('2024-05-01') && !dayCard.includes('23:40:05'), 'watched date displays day precision only');
+const wishDayCard = cardHTML({subject_id:'80', title:'想看时间', wish:true, wish_date:'2024-05-02 01:02:03'});
+assert(wishDayCard.includes('2024-05-02') && !wishDayCard.includes('01:02:03'), 'wish date displays day precision only');
 state.rating = 'lt6'; render();
 assert(__els['#resultInfo'].innerHTML.includes('0'), 'lt6 filters out both movies');
 state.rating = ''; render();

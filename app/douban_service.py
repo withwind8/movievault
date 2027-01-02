@@ -96,6 +96,14 @@ def wish_top_fingerprint(interests: List[Dict[str, Any]]) -> str:
     return hashlib.md5(json.dumps(fp, ensure_ascii=False).encode("utf-8")).hexdigest()
 
 
+def normalize_timestamp(value: Any) -> str:
+    """豆瓣记录时间统一为 ``YYYY-MM-DD HH:MM:SS``（兼容只有日期的旧数据）。"""
+    text = str(value or "").strip().replace("T", " ")
+    if len(text) >= 19 and text[4:5] == "-" and text[7:8] == "-":
+        return text[:19]
+    return text[:10]
+
+
 def parse_interest(it: Dict[str, Any]) -> Optional[WatchedRecord]:
     """把 rexxar interest 条目转成 WatchedRecord。"""
     s = it.get("subject") or {}
@@ -112,7 +120,7 @@ def parse_interest(it: Dict[str, Any]) -> Optional[WatchedRecord]:
         subject_id=sid,
         title=s.get("title") or "",
         my_rating=star,
-        my_date=str(it.get("create_time") or "")[:10],
+        my_date=normalize_timestamp(it.get("create_time")),
         comment=(it.get("comment") or "").strip(),
         tags=list(it.get("tags") or []),
         updated_at=now_str(),
@@ -125,7 +133,7 @@ def parse_wish(it: Dict[str, Any], *, sync_my_rating: bool = True) -> Optional[W
     sid = str(s.get("id") or "")
     if not sid:
         return None
-    wish_date = str(it.get("create_time") or "").strip()[:10]
+    wish_date = normalize_timestamp(it.get("create_time"))
     comment = (it.get("comment") or "").strip()
     tags = list(it.get("tags") or [])
     if not sync_my_rating:

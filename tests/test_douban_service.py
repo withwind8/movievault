@@ -43,9 +43,13 @@ def test_parse_interest():
     rec = parse_interest(interest("1", 5, "神作", "2023-05-06", "标题"))
     assert rec.subject_id == "1"
     assert rec.my_rating == 5
-    assert rec.my_date == "2023-05-06"
+    assert rec.my_date == "2023-05-06 10:00:00"
     assert rec.comment == "神作"
     assert rec.tags == ["动画"]
+    # 兼容只有日期的数据
+    raw = interest("2", 4, "", "2023-05-06")
+    raw["create_time"] = "2023-05-06"
+    assert parse_interest(raw).my_date == "2023-05-06"
 
 
 def test_sync_watched_no_change_zero_extra_requests(cfg, store, fake_http):
@@ -176,7 +180,7 @@ def test_parse_wish_and_sync_wish_uses_mark_status(cfg, store, fake_http):
     from app.douban_service import parse_wish
     rec = parse_wish(wish_item("11", "2024-02-03", title="想看一"))
     assert rec.subject_id == "11" and rec.title == "想看一"
-    assert rec.wish_date == "2024-02-03"
+    assert rec.wish_date == "2024-02-03 10:00:00"
 
     page = {"total": 1, "interests": [wish_item("11", "2024-02-03", title="想看一")]}
     http = fake_http(wish_interests={0: page})

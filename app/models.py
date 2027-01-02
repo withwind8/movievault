@@ -119,7 +119,7 @@ class WishRecord:
     """豆瓣想看记录。"""
     subject_id: str
     title: str = ""
-    wish_date: str = ""                 # YYYY-MM-DD
+    wish_date: str = ""                 # YYYY-MM-DD HH:MM:SS（兼容旧的纯日期）
     comment: str = ""
     tags: List[str] = field(default_factory=list)
     updated_at: str = ""
@@ -150,7 +150,7 @@ class WatchedRecord:
     subject_id: str
     title: str = ""
     my_rating: Optional[int] = None     # 1-5 星
-    my_date: str = ""                   # YYYY-MM-DD
+    my_date: str = ""                   # YYYY-MM-DD HH:MM:SS（兼容旧的纯日期）
     comment: str = ""
     tags: List[str] = field(default_factory=list)
     updated_at: str = ""
