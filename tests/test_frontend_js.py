@@ -382,6 +382,25 @@ state.type = 'tv'; render();
 assert(__els['#resultInfo'].innerHTML.includes('0'), 'type filter applies against fixture list');
 state.type = ''; render();
 
+// 全字段模糊搜索：片名、导演、演员、题材、国家、语言、年份、简介、短评、想看备注、文件夹等
+state.q = '主演甲'; assert(match(MOVIES[0]) && !match(MOVIES[1]), 'search hits actors');
+state.q = '导演 剧情'; assert(match(MOVIES[0]) && !match(MOVIES[1]), 'multiple keywords must all match');
+state.q = '主演乙 中文'; assert(match(MOVIES[0]), 'keywords may match different fields');
+state.q = '日本'; assert(!match(MOVIES[0]) && match(MOVIES[1]), 'search hits country');
+state.q = '2019'; assert(match(MOVIES[1]), 'search hits year');
+state.q = '哈利波特'; assert(match({title:'哈利·波特与魔法石'}), 'search ignores common punctuation');
+state.q = '诺兰 科幻';
+assert(match({title:'星际穿越', directors:['克里斯托弗·诺兰'], genres:['科幻']}), 'director + genre cross-field search');
+assert(!match({title:'星际穿越', directors:['克里斯托弗·诺兰'], genres:['剧情']}), 'all keywords are required');
+const searchable = {title:'某片', summary:'记忆碎片', comment:'很喜欢', wish_comment:'想看备注', folders:['经典/收藏'],
+  duration:'120分钟', release_date:'2020-02-01', year:2020, media_type:'tv', actors:['张三'], languages:['日语']};
+for(const q of ['记忆碎片','很喜欢','想看备注','经典','120分钟','2020-02-01','剧集','张三','日语']){
+  state.q = q;
+  assert(match(searchable), 'search hits stored field: ' + q);
+}
+state.q = '查无此片'; assert(!match(searchable), 'unmatched query filters out');
+state.q = '';
+
 // 滚动收起工具栏：卡片流未越过视口上沿时不收起，越过上沿后恢复原有收起/展开
 const scrollGrid = __els['#grid'];
 const origScrollRect = scrollGrid.getBoundingClientRect;

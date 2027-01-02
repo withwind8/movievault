@@ -473,7 +473,7 @@
     <div class="searchrow">
       <label class="search">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4-4"/></svg>
-        <input id="q" type="text" placeholder="搜索片名（中文 / 英文）…" autocomplete="off">
+        <input id="q" type="text" placeholder="搜索片名 / 导演 / 演员 / 题材 / 年份…（空格分隔多词）" autocomplete="off">
       </label>
       <button class="filter-toggle" id="filterToggle" type="button" aria-controls="filterPanel" aria-expanded="false">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M7 12h10M10 18h4"/></svg>
@@ -663,11 +663,38 @@ function optionMatch(m, key, value){
   }
   return true;
 }
+function searchNorm(s){
+  return String(s==null?'':s).toLowerCase()
+    .replace(/[\s\u3000·・:：\-—_,，.。!！?？'’"“”《》()（）\[\]【】\/\\]+/g,'');
+}
+// 可搜索字段覆盖所有下发给前端的已存信息（片名/原名/导演/演员/题材/国家/语言/
+// 年份/上映日期/时长/简介/短评/想看备注/记录日期/文件夹等），按影片缓存归一化文本
+const SEARCH_FIELDS = ['title','original_title','query_cn','query_en','directors','actors',
+  'genres','countries','languages','summary','comment','wish_comment','duration',
+  'year','release_date','my_date','wish_date','folders'];
+const __searchHay = new WeakMap();
+function searchHay(m){
+  let hay = __searchHay.get(m);
+  if(hay !== undefined) return hay;
+  const parts = [];
+  for(const k of SEARCH_FIELDS){
+    const v = m[k];
+    if(Array.isArray(v)){ for(const x of v) if(x!=null) parts.push(String(x)); }
+    else if(v!=null) parts.push(String(v));
+  }
+  if(m.media_type === 'tv') parts.push('剧集 电视剧');
+  else if(m.media_type === 'movie') parts.push('电影');
+  hay = searchNorm(parts.join(' '));
+  __searchHay.set(m, hay);
+  return hay;
+}
 function match(m, skipKey){
   if(state.q){
-    const q=state.q.toLowerCase();
-    const hay=[m.title,m.original_title,m.query_cn,m.query_en].map(x=>(x||'').toLowerCase());
-    if(!hay.some(x=>x.includes(q))) return false;
+    const tokens = state.q.split(/\s+/).map(searchNorm).filter(Boolean);
+    if(tokens.length){
+      const hay = searchHay(m);
+      if(!tokens.every(t => hay.includes(t))) return false;
+    }
   }
   for(const def of FILTERS){
     if(def.key === skipKey) continue;

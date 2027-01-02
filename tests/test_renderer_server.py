@@ -57,7 +57,15 @@ def test_render_uses_local_poster_only(cfg, store, template):
     data = json.loads(r.data_json())
     assert data[0].get("cover", "") == ""  # 未下载 -> 不用远程地址（防盗链）
     # 精简数据：不下发无用大字段，也不下发默认空值
-    assert "summary" not in data[0] and "files" not in data[0] and "url" not in data[0]
+    assert "files" not in data[0] and "url" not in data[0]
+
+
+def test_render_includes_summary_for_search(cfg, store, template):
+    store.upsert_movie(Movie(subject_id="51", title="概要影片", summary="一个关于记忆与时间的故事"))
+    store.upsert_local_file(LocalFile(path="a.mp4", subject_id="51"))
+    r = make_renderer(cfg, store, template)
+    data = json.loads(r.data_json())
+    assert data[0]["summary"] == "一个关于记忆与时间的故事"
 
 
 def test_cover_appears_immediately_after_poster_lands(cfg, store, template):

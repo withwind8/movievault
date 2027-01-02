@@ -7,7 +7,7 @@ This guide describes the current UI, playback, sync operations and HTTP API. For
 ## 1. Browsing & Filtering
 
 - **Stats bar**: total titles, locally playable, watched, wish, local unwatched, and average rating.
-- **Search**: real-time filtering by Chinese/English title keywords.
+- **Search**: real-time fuzzy filtering across all stored information, including title, original title, directors, actors, genres, countries/regions, languages, year, release date, duration, summary, comments, wish notes, record dates and folders; case and common punctuation are ignored, and multiple space-separated keywords must all match (across fields, e.g. "Nolan sci-fi").
 - **Filter panel**: click "Filter" in the toolbar; each option shows the number of matching titles.
   - Single-select: watch status (watched / wish / unwatched), type (all types / movie / TV series), source (local / Douban-only), rating (≥9/8/7/6, <6, unrated), folder (including parent/child relationships).
   - Multi-select: decade, country/region, language, genre, my rating; selections within a dimension are OR-ed, across dimensions AND-ed.
