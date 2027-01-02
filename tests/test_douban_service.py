@@ -106,10 +106,18 @@ def test_interest_to_movie_media_type_and_metadata_sync(cfg, store, fake_http):
     from app.douban_service import interest_to_movie
     tv = interest("31", title="某剧")
     tv["subject"]["subtype"] = "tv"
+    tv["subject"]["year"] = "2023"
     tv["subject"]["pubdate"] = ["2024-05-01(中国大陆)", "2023-11-20(美国)"]
     mov = interest_to_movie(tv)
     assert mov.media_type == "tv" and mov.meta_checked is True
-    assert mov.release_date == "2023-11-20"
+    assert mov.release_date == "2023-11-20" and mov.pubdate == "2023-11-20"
+    # 豆瓣 pubdate 晚于首映年份（重映/引进）：不直接作为最早上映日期
+    late = interest("34", title="机器人总动员")
+    late["subject"]["year"] = "2008"
+    late["subject"]["pubdate"] = ["2026-08-19(中国大陆)"]
+    late_mov = interest_to_movie(late)
+    assert late_mov.pubdate == "2026-08-19"
+    assert late_mov.release_date == "" and late_mov.release_checked == ""
     # 旧库缺少类型的影片：用 subject_abstract 补齐类型并标记已检查
     store.upsert_movie(__import__("app").models.Movie(subject_id="32", title="旧电影", meta_checked=False))
     http = fake_http(abstracts={"32": {"title": "旧电影", "subtype": "Movie", "is_tv": False}})
@@ -355,3 +363,71 @@ def test_sync_wish_respects_sync_my_rating(cfg, store, fake_http):
     svc.sync_wish(SyncReport())
     rec = store.all_wishes()[0]
     assert rec.wish_date == "" and rec.comment == "" and rec.tags == []
+
+
+class _FakeReleaseLookup:
+    def __init__(self, result=None, fail=False):
+        self.result = result or {}
+        self.fail = fail
+        self.calls = []
+
+    def lookup(self, sids):
+        self.calls.append(list(sids))
+        if self.fail:
+            return None
+        return {sid: self.result[sid] for sid in sids if sid in self.result}
+
+
+def test_sync_release_dates_fixes_rerelease_and_caches(cfg, store, fake_http):
+    """重映日期（晚于首映年）用 Wikidata 最早上映日替换，并缓存避免重复查询。"""
+    from app.models import Movie
+    store.upsert_movie(Movie(subject_id="2131459", title="机器人总动员", year=2008,
+                             pubdate="2026-08-19", release_date="2026-08-19"))
+    lookup = _FakeReleaseLookup({"2131459": "2008-06-27"})
+    cfg.section("douban")["enabled"] = True
+    svc = DoubanService(cfg, store, fake_http(), release_lookup=lookup)
+    rep = SyncReport()
+    svc.sync_release_dates(rep)
+    mov = store.get_movie("2131459")
+    assert mov.release_date == "2008-06-27" and mov.release_checked == "2026-08-19"
+    assert rep.release_dates_checked == 1 and rep.release_dates_fixed == 1
+    # 已核验过同一 pubdate：再次同步不再请求外部源
+    rep2 = SyncReport()
+    svc.sync_release_dates(rep2)
+    assert len(lookup.calls) == 1
+    assert rep2.release_dates_checked == 0
+
+
+def test_sync_release_dates_fallback_and_query_failure(cfg, store, fake_http):
+    """外部源无可靠日期时回退年份；查询失败时不写核验标记并下次重试。"""
+    from app.models import Movie
+    store.upsert_movie(Movie(subject_id="1297223", title="鹿鼎记", year=1992,
+                             pubdate="2025-12-05", release_date="2025-12-05"))
+    store.upsert_movie(Movie(subject_id="1292722", title="泰坦尼克号", year=1997,
+                             pubdate="1998-04-03", release_date="1998-04-03"))
+    # 1998 > 1997，晚于首映年 → 需要校正
+    lookup = _FakeReleaseLookup({})
+    cfg.section("douban")["enabled"] = True
+    svc = DoubanService(cfg, store, fake_http(), release_lookup=lookup)
+    rep = SyncReport()
+    svc.sync_release_dates(rep)
+    assert store.get_movie("1297223").release_date == ""
+    assert store.get_movie("1297223").release_checked == "2025-12-05"
+    assert store.get_movie("1292722").release_date == ""
+    # 查询失败：清空错误日期（回退年份），但不标记已核验，留待下次重试
+    store.upsert_movie(Movie(subject_id="1292052", title="肖申克的救赎", year=1994,
+                             pubdate="2026-08-28", release_date="2026-08-28"))
+    failing = _FakeReleaseLookup(fail=True)
+    svc2 = DoubanService(cfg, store, fake_http(), release_lookup=failing)
+    rep2 = SyncReport()
+    svc2.sync_release_dates(rep2)
+    mov = store.get_movie("1292052")
+    assert mov.release_date == "" and mov.release_checked == ""
+    assert any("上映日期校正查询失败" in e for e in rep2.errors)
+    # 查到的日期晚于 pubdate 时视为不可信，回退年份
+    store.upsert_movie(Movie(subject_id="1291561", title="千与千寻", year=2001,
+                             pubdate="2019-06-21", release_date="2019-06-21"))
+    svc3 = DoubanService(cfg, store, fake_http(),
+                         release_lookup=_FakeReleaseLookup({"1291561": "2020-01-01"}))
+    svc3.sync_release_dates(SyncReport())
+    assert store.get_movie("1291561").release_date == ""

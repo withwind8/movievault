@@ -170,3 +170,43 @@ def test_wish_records_and_view(store):
     store.delete_wishes(["10"])
     assert store.all_wish_sids() == set()
     assert "10" not in {r["subject_id"] for r in store.build_movies_view()}
+
+
+def test_pubdate_migration_and_release_checked_cache(tmp_path):
+    """旧库升级：把原 release_date 还原为 pubdate（手工条目除外），并支持写入校正结果。"""
+    import sqlite3
+    from app.db import Store
+    old = tmp_path / "old_release.db"
+    conn = sqlite3.connect(old)
+    conn.execute(
+        "CREATE TABLE movies (subject_id TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '', "
+        "original_title TEXT NOT NULL DEFAULT '', year INTEGER, rating REAL, rating_count INTEGER, "
+        "genres TEXT NOT NULL DEFAULT '[]', countries TEXT NOT NULL DEFAULT '[]', "
+        "languages TEXT NOT NULL DEFAULT '[]', directors TEXT NOT NULL DEFAULT '[]', "
+        "actors TEXT NOT NULL DEFAULT '[]', cover_url TEXT NOT NULL DEFAULT '', "
+        "url TEXT NOT NULL DEFAULT '', duration TEXT NOT NULL DEFAULT '', "
+        "summary TEXT NOT NULL DEFAULT '', source TEXT NOT NULL DEFAULT 'douban', "
+        "updated_at TEXT NOT NULL DEFAULT '', release_date TEXT NOT NULL DEFAULT '')"
+    )
+    conn.execute("INSERT INTO movies(subject_id,title,year,release_date,source) VALUES('1','重映片',2008,'2026-08-19','douban')")
+    conn.execute("INSERT INTO movies(subject_id,title,year,release_date,source) VALUES('2','手工片',1999,'1999-10-01','manual')")
+    conn.commit(); conn.close()
+    s = Store(old)
+    m1, m2 = s.get_movie("1"), s.get_movie("2")
+    assert m1.pubdate == "2026-08-19" and m1.release_date == "2026-08-19"
+    assert m1.release_checked == ""
+    # 手工条目在同步校正阶段按配置跳过，日期保持原值
+    assert m2.release_date == "1999-10-01"
+    s.set_release_dates([("1", "2008-06-27", "2026-08-19")])
+    m1 = s.get_movie("1")
+    assert m1.release_date == "2008-06-27" and m1.release_checked == "2026-08-19"
+    # 同一 pubdate 再次 upsert 不清空已校正结果；pubdate 变化时才重置核验标记
+    s.upsert_movie(Movie(subject_id="1", title="重映片", year=2008, pubdate="2026-08-19",
+                         release_date="", release_checked=""))
+    m1 = s.get_movie("1")
+    assert m1.release_date == "2008-06-27" and m1.release_checked == "2026-08-19"
+    s.upsert_movie(Movie(subject_id="1", title="重映片", year=2008, pubdate="2028-01-01",
+                         release_date="", release_checked=""))
+    m1 = s.get_movie("1")
+    assert m1.pubdate == "2028-01-01" and m1.release_checked == ""
+    s.close()

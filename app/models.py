@@ -52,7 +52,9 @@ class Movie:
     summary: str = ""
     media_type: str = ""            # movie | tv | ""
     meta_checked: bool = False      # 是否已从豆瓣详情/记录补齐类型等元数据
-    release_date: str = ""          # 最早上映日期 YYYY-MM-DD（多地区取最早，缺失为空）
+    pubdate: str = ""               # 豆瓣 pubdate（中国大陆最近一次上映，重映时是重映日）
+    release_date: str = ""          # 经校正的最早上映日期 YYYY-MM-DD（缺失为空，回退年份）
+    release_checked: str = ""       # 已核验过的 pubdate 值（缓存校正结果，避免重复查询）
     source: str = "douban"          # douban | local | manual
     updated_at: str = ""
 
@@ -76,7 +78,9 @@ class Movie:
             summary=row["summary"] or "",
             media_type=row["media_type"] or "",
             meta_checked=bool(row["meta_checked"]),
+            pubdate=row["pubdate"] or "",
             release_date=row["release_date"] or "",
+            release_checked=row["release_checked"] or "",
             source=row["source"] or "douban",
             updated_at=row["updated_at"] or "",
         )
@@ -88,7 +92,8 @@ class Movie:
             self.rating, self.rating_count, _jdump(self.genres), _jdump(self.countries),
             _jdump(self.languages), _jdump(self.directors), _jdump(self.actors),
             self.cover_url, self.url, self.duration, self.summary, self.source, self.updated_at,
-            self.media_type, int(bool(self.meta_checked)), self.release_date,
+            self.media_type, int(bool(self.meta_checked)),
+            self.pubdate, self.release_date, self.release_checked,
         )
 
 

@@ -115,6 +115,19 @@ def test_parse_release_date_picks_earliest():
     assert m["release_date"] == "1997-12-19"
 
 
+def test_is_late_release_and_initial_release_fields():
+    from app.matcher import initial_release_fields, is_late_release
+    assert is_late_release("2026-08-19", 2008) is True
+    assert is_late_release("2008-06-27", 2008) is False
+    assert is_late_release("2007-12-01", 2008) is False
+    assert is_late_release("", 2008) is False
+    assert initial_release_fields("2026-08-19", 2008) == ("", "")
+    assert initial_release_fields("2008-06-27", 2008) == ("2008-06-27", "2008-06-27")
+    m = parse_abstract("4", {"title": "重映片", "release_year": "2008",
+                             "pubdate": ["2026-08-19(中国大陆)"]})
+    assert m["pubdate"] == "2026-08-19" and m["release_date"] == "" and m["release_checked"] == ""
+
+
 def test_poster_download_url_keeps_external_links():
     """外链海报不得被当作豆瓣 CDN 改写扩展名。"""
     assert poster_download_url("https://img9.doubanio.com/view/photo/l/public/p1.jpg") == \

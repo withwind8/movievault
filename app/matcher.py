@@ -112,6 +112,32 @@ def parse_release_date(value: Any) -> str:
     return min(dates).isoformat() if dates else ""
 
 
+def is_late_release(pubdate: str, year: Any) -> bool:
+    """豆瓣 pubdate 是否晚于影片首映年份（通常是引进/重映日期，不是最早上映日）。"""
+    if not pubdate or not year:
+        return False
+    try:
+        pub_year = int(str(pubdate)[:4])
+        first_year = int(year)
+    except (ValueError, TypeError):
+        return False
+    return pub_year > 0 and first_year > 0 and pub_year > first_year
+
+
+def initial_release_fields(pubdate: str, year: Any) -> Tuple[str, str]:
+    """由豆瓣 pubdate 得到初始 (release_date, release_checked)。
+
+    豆瓣详情/记录里的 pubdate 只代表中国大陆最近一次上映（重映片就是重映日）。
+    仅当其年份不晚于首映年份时才可直接作为最早上映日期；晚于首映年份的留空，
+    由同步阶段结合 Wikidata 校正，避免把重映日当首映日。
+    """
+    if not pubdate:
+        return "", ""
+    if is_late_release(pubdate, year):
+        return "", ""
+    return pubdate, pubdate
+
+
 def _year_of(cand: Dict[str, Any]) -> Optional[int]:
     try:
         return int(str(cand.get("year") or "")[:4]) or None
@@ -306,6 +332,10 @@ def parse_abstract(subject_id: str, sub: Dict[str, Any], *, filename: str = "",
     if not isinstance(rcount, dict):
         rcount = {}
     short = sub.get("short_comment") or {}
+    pubdate = parse_release_date(
+        sub.get("pubdate") or sub.get("pubdates") or sub.get("release_date")
+    )
+    release_date, release_checked = initial_release_fields(pubdate, year)
     return {
         "subject_id": subject_id,
         "title": title,
@@ -323,9 +353,9 @@ def parse_abstract(subject_id: str, sub: Dict[str, Any], *, filename: str = "",
         "duration": sub.get("duration") or "",
         "summary": short.get("content", "") if isinstance(short, dict) else "",
         "media_type": normalize_media_type(sub.get("subtype"), sub.get("is_tv")),
-        "release_date": parse_release_date(
-            sub.get("pubdate") or sub.get("pubdates") or sub.get("release_date")
-        ),
+        "pubdate": pubdate,
+        "release_date": release_date,
+        "release_checked": release_checked,
         "meta_checked": False,
         "source": source,
     }

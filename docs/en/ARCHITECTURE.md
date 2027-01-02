@@ -33,6 +33,7 @@ The view outputs only titles with a local file, a watched record or a wish recor
 | `app/db.py` | Thread-local SQLite connections, write transactions, merged view, orphan pruning |
 | `app/scanner.py` | Multi-directory scan, filename parsing (CN/EN title, year, noise words), add/remove diff |
 | `app/matcher.py` | Strict title+year candidate validation, scoring, manual entries and poster URL normalization |
+| `app/release_dates.py` | Earliest release-date correction: looks up multi-country theatrical dates on Wikidata by Douban film ID, excludes premiere venues and takes the earliest |
 | `app/http_client.py` | Douban/TMDB HTTP client: UA rotation, pacing, exponential backoff, circuit cooldown, credential-redacted logs |
 | `app/douban_service.py` | Incremental watched/wish sync, local matching and correction, rating refresh, poster URL resolution and concurrent download |
 | `app/sync.py` | Sync orchestration (mutex lock, mode dispatch, stage timings and summary logs) |
@@ -50,7 +51,7 @@ The view outputs only titles with a local file, a watched record or a wish recor
 1. **Watched / wish entries**: fetch page 0 and compare `(total, top fingerprint)`; no change means zero extra requests. Otherwise fetch pages until a page is entirely known with matching fingerprints; never delete records if fetch coverage is below 90%. Watched uses `status=done`; wish uses `status=mark`.
 2. **Local files**: diff relative path sets; new files try manual/authoritative IDs first, else search + strict validation; existing files refresh size/mtime only; override changes correct existing mismatches.
 3. **Ratings**: watched titles update with their records; local-only titles refresh every `rating_refresh_days`; synthetic manual IDs are skipped.
-4. **Metadata backfill**: fetch Douban details for existing titles whose metadata (such as media type and release date) has not been checked yet (per-run cap, pauses after consecutive failures); the release date is the earliest date across regions.
+4. **Metadata backfill & release-date correction**: fetch Douban abstracts for existing titles whose metadata (such as media type) has not been checked yet (per-run cap, pauses after consecutive failures). Douban's `pubdate` only represents the latest mainland-China release (the re-release date for re-released films) and is stored separately as `pubdate`; when it is later than the original year, Wikidata is queried by Douban ID for the earliest day-precision theatrical date across countries/regions (excluding premiere/festival venues) and written to `release_date`; when no reliable date exists it is left empty so sorting falls back to the original year. Results are cached per `pubdate` (`release_checked`) to avoid repeated lookups.
 5. **Posters**: local `poster_overrides` → external `poster_overrides` → Douban details → optional TMDB; magic-byte validation, atomic write, immediate `cover_url` write-back.
 6. **Cleanup & rebuild**: prune orphan metadata and posters, rebuild `index.html`.
 

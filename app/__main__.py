@@ -21,6 +21,7 @@ from .db import Store
 from .douban_service import DoubanService
 from .http_client import DoubanHTTP
 from .logutil import configure as configure_logging
+from .release_dates import WikidataReleaseLookup
 from .renderer import LazyRenderer
 from .scanner import diff_files, scan_paths
 from .scheduler import Scheduler
@@ -35,7 +36,10 @@ def build_app(cfg: Config):
     data_dir.mkdir(parents=True, exist_ok=True)
     store = Store(data_dir / str(st.get("sqlite_name", "library.db")))
     http = DoubanHTTP(cfg)
-    douban = DoubanService(cfg, store, http)
+    release_lookup = WikidataReleaseLookup(
+        timeout=max(45, int(cfg.section("network").get("timeout", 25)) + 20),
+    )
+    douban = DoubanService(cfg, store, http, release_lookup=release_lookup)
     # 海报路径在渲染时动态取（避免每次同步后重建对象）
     renderer = LazyRenderer(cfg, store, douban.local_poster_paths())
     engine = SyncEngine(cfg, store, http, douban, renderer)  # type: ignore[arg-type]

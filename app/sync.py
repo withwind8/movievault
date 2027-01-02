@@ -103,6 +103,8 @@ class SyncEngine:
             parts.append(f"评分变化{report.ratings_changed}（{self._brief(report.rating_changes)}）")
         if report.metadata_refreshed:
             parts.append(f"元数据补齐{report.metadata_refreshed}")
+        if report.release_dates_fixed:
+            parts.append(f"上映日期校正{report.release_dates_fixed}")
         if report.posters_resolved:
             parts.append(f"海报地址补齐{report.posters_resolved}")
         if report.posters_downloaded:
@@ -212,12 +214,16 @@ class SyncEngine:
                 mark("豆瓣想看")
                 self.douban.sync_metadata(report)
                 mark("元数据补齐")
+                self.douban.sync_release_dates(report)
+                mark("上映日期校正")
                 self.douban.refresh_ratings(report, force=force)
                 mark("豆瓣评分")
             elif do_local:
                 # 「仅同步本地」也顺手补齐旧库中缺少类型/上映日期的影片
                 self.douban.sync_metadata(report)
                 mark("元数据补齐")
+                self.douban.sync_release_dates(report)
+                mark("上映日期校正")
 
             # 3) 海报（只补缺失）；local 模式也补本地影片的海报，避免新片无图
             self.douban.sync_posters(report, local_only=(mode == "local"))

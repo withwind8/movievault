@@ -25,9 +25,10 @@ from .config import Config
 from .db import Store, now_str
 from .http_client import DoubanHTTP, is_image_bytes
 from .matcher import (
-    _cover_url_of, infer_languages, manual_entry_for_path, norm_regions,
-    normalize_media_type, normalize_poster_url, override_sid, parse_abstract,
-    parse_release_date, photo_page_image_url, pick_best, poster_download_url,
+    _cover_url_of, infer_languages, initial_release_fields, is_late_release,
+    manual_entry_for_path, norm_regions, normalize_media_type, normalize_poster_url,
+    override_sid, parse_abstract, parse_release_date, photo_page_image_url, pick_best,
+    poster_download_url,
 )
 from .logutil import log as log_line
 from .models import LocalFile, Movie, WatchedRecord, WishRecord
@@ -63,6 +64,8 @@ class SyncReport:
     ratings_changed: int = 0
     rating_changes: List[str] = field(default_factory=list)
     metadata_refreshed: int = 0
+    release_dates_checked: int = 0
+    release_dates_fixed: int = 0
     posters_downloaded: int = 0
     posters_resolved: int = 0
     poster_errors: List[str] = field(default_factory=list)
@@ -167,6 +170,8 @@ def interest_to_movie(it: Dict[str, Any], *, sync_my_rating: bool = True) -> Opt
         rating = float(r.get("value")) if r.get("value") else None
     except (ValueError, TypeError):
         rating = None
+    pubdate = parse_release_date(s.get("pubdate"))
+    release_date, release_checked = initial_release_fields(pubdate, year)
     return Movie(
         subject_id=sid,
         title=s.get("title") or "",
@@ -181,7 +186,9 @@ def interest_to_movie(it: Dict[str, Any], *, sync_my_rating: bool = True) -> Opt
         cover_url=pic,
         url=s.get("url") or f"https://movie.douban.com/subject/{sid}/",
         media_type=normalize_media_type(s.get("subtype"), s.get("is_tv")),
-        release_date=parse_release_date(s.get("pubdate")),
+        pubdate=pubdate,
+        release_date=release_date,
+        release_checked=release_checked,
         meta_checked=True,
         source="douban", updated_at=now_str(),
     )
@@ -190,10 +197,13 @@ def interest_to_movie(it: Dict[str, Any], *, sync_my_rating: bool = True) -> Opt
 class DoubanService:
     """编排豆瓣相关同步。"""
 
-    def __init__(self, cfg: Config, store: Store, http: DoubanHTTP):
+    def __init__(self, cfg: Config, store: Store, http: DoubanHTTP, *,
+                 release_lookup: Any = None):
         self.cfg = cfg
         self.store = store
         self.http = http
+        # 可选的最早上映日期外部校正器（Wikidata）；测试/离线场景可不传
+        self.release_lookup = release_lookup
         db = cfg.section("douban")
         self.enabled: bool = bool(db.get("enabled", True))
         self.user_id = str(db.get("user_id", ""))
@@ -434,11 +444,14 @@ class DoubanService:
         media_type = normalize_media_type(detail.get("subtype"), detail.get("is_tv"))
         if media_type:
             data["media_type"] = media_type
-        release_date = parse_release_date(
+        pubdate = parse_release_date(
             detail.get("pubdate") or detail.get("pubdates") or detail.get("release_date")
         )
-        if release_date:
+        if pubdate:
+            data["pubdate"] = pubdate
+            release_date, release_checked = initial_release_fields(pubdate, data.get("year"))
             data["release_date"] = release_date
+            data["release_checked"] = release_checked
         data["meta_checked"] = True
         return detail
 
@@ -459,6 +472,9 @@ class DoubanService:
             rating = float(entry["rating"]) if entry.get("rating") not in (None, "") else None
         except (ValueError, TypeError):
             rating = None
+        manual_date = parse_release_date(
+            entry.get("release_date") or entry.get("pubdate")
+        )
         return {
             "subject_id": sid,
             "title": str(entry.get("title") or display or filename),
@@ -479,9 +495,9 @@ class DoubanService:
                 entry.get("media_type") or entry.get("subtype") or entry.get("type"),
                 entry.get("is_tv"),
             ) or "movie",
-            "release_date": parse_release_date(
-                entry.get("release_date") or entry.get("pubdate")
-            ),
+            "pubdate": "",
+            "release_date": manual_date,
+            "release_checked": manual_date,
             "meta_checked": True,
             "source": "manual",
             "updated_at": now_str(),
@@ -644,6 +660,7 @@ class DoubanService:
                 changed = True
             if release_date and mov.release_date != release_date:
                 mov.release_date = release_date
+                mov.release_checked = release_date
                 changed = True
             if not mov.meta_checked:
                 mov.meta_checked = True
@@ -678,6 +695,57 @@ class DoubanService:
             self.store.upsert_movie(mov)
             done += 1
         report.metadata_refreshed = done
+
+    # ------------------------ 最早上映日期校正 ----------------------------
+    def sync_release_dates(self, report: SyncReport) -> None:
+        """校正被豆瓣 pubdate 误当成首映日的重映/引进日期。
+
+        豆瓣 pubdate 只给中国大陆最近一次上映日期；当它的年份晚于影片首映年份
+        （``year``）时，用 Wikidata（按豆瓣 ID 精确匹配，取多国公映日期中最早
+        且排除首映礼场地）校正。找不到可靠最早日期时清空 release_date，前端
+        年份排序回退到首映年份，绝不再使用重映日期。
+        """
+        if not self.enabled or self.release_lookup is None:
+            return
+        manual_sids = {str(v["subject_id"]) for v in self.manual_entries.values()}
+        todo = [
+            m for m in self.store.all_movies()
+            if m.subject_id.isdigit() and m.subject_id not in manual_sids
+            and m.pubdate and is_late_release(m.pubdate, m.year)
+            and m.release_checked != m.pubdate
+        ]
+        if not todo:
+            return
+        # 稳定顺序，便于分批与复现
+        todo.sort(key=lambda m: m.subject_id)
+        batch_size = 80
+        checked = 0
+        fixed = 0
+        for i in range(0, len(todo), batch_size):
+            chunk = todo[i:i + batch_size]
+            result: Optional[Dict[str, str]]
+            try:
+                result = self.release_lookup.lookup([m.subject_id for m in chunk])
+            except Exception:  # noqa: BLE001 - 外部源异常不应中断同步
+                result = None
+            failed = result is None
+            if failed:
+                report.errors.append("上映日期校正查询失败（下次同步重试）")
+                result = {}
+            pairs: List[Tuple[str, str, str]] = []
+            for m in chunk:
+                candidate = (result or {}).get(m.subject_id, "")
+                new_date = candidate if candidate and candidate <= m.pubdate else ""
+                if new_date != m.release_date:
+                    fixed += 1
+                # 查询失败时不记录已核验标记，下次同步重试；但仍清空已知不早的日期
+                pairs.append((m.subject_id, new_date, "" if failed else m.pubdate))
+            self.store.set_release_dates(pairs)
+            checked += len(chunk)
+            if failed:
+                break
+        report.release_dates_checked = checked
+        report.release_dates_fixed = fixed
 
     # ---------------------------- 海报 ------------------------------------
     def _write_poster(self, sid: str, data: bytes) -> None:

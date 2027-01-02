@@ -464,3 +464,27 @@ def test_tmdb_fallback_when_douban_detail_denied(cfg, store, fake_http, monkeypa
     assert rep.posters_resolved == 1 and rep.posters_downloaded == 1
     assert ("poster", url) in http.calls
     assert svc.tmdb_api_key == "test-key"
+
+
+def test_sync_release_dates_stage_fixes_rerelease(cfg, store, fake_http):
+    """同步流程包含上映日期校正阶段：重映日期被替换为最早公映日。"""
+    cfg.section("douban")["enabled"] = True
+    store.set_states({"time_precision_version": "2", "meta_version": "4"})
+    store.upsert_movie(Movie(subject_id="2131459", title="机器人总动员", year=2008,
+                             pubdate="2026-08-19", release_date="2026-08-19",
+                             meta_checked=True))
+    store.upsert_local_file(LocalFile(path="wall-e.mkv", subject_id="2131459"))
+
+    class Lookup:
+        def lookup(self, sids):
+            return {"2131459": "2008-06-27"} if "2131459" in sids else {}
+
+    http = fake_http(interests={0: {"total": 0, "interests": []}},
+                     wish_interests={0: {"total": 0, "interests": []}})
+    douban = DoubanService(cfg, store, http, release_lookup=Lookup())
+    engine = SyncEngine(cfg, store, http, douban, DummyRenderer())
+    outcome = engine.run(mode="online")
+    assert outcome.ok
+    assert outcome.report.release_dates_checked == 1
+    assert outcome.report.release_dates_fixed == 1
+    assert store.get_movie("2131459").release_date == "2008-06-27"

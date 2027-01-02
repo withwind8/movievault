@@ -41,7 +41,9 @@ CREATE TABLE IF NOT EXISTS movies (
     updated_at TEXT NOT NULL DEFAULT '',
     media_type TEXT NOT NULL DEFAULT '',
     meta_checked INTEGER NOT NULL DEFAULT 0,
-    release_date TEXT NOT NULL DEFAULT ''
+    pubdate TEXT NOT NULL DEFAULT '',
+    release_date TEXT NOT NULL DEFAULT '',
+    release_checked TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_movies_rating ON movies(rating);
 CREATE INDEX IF NOT EXISTS idx_movies_year ON movies(year);
@@ -119,6 +121,16 @@ class Store:
                 conn.execute("ALTER TABLE movies ADD COLUMN meta_checked INTEGER NOT NULL DEFAULT 0")
             if "release_date" not in cols:
                 conn.execute("ALTER TABLE movies ADD COLUMN release_date TEXT NOT NULL DEFAULT ''")
+            if "pubdate" not in cols:
+                conn.execute("ALTER TABLE movies ADD COLUMN pubdate TEXT NOT NULL DEFAULT ''")
+                # 旧库的 release_date 当时直接来自豆瓣 pubdate：先还原到 pubdate，
+                # 后续由上映日期校正阶段重新判定是否为最早上映日期。
+                conn.execute(
+                    "UPDATE movies SET pubdate=release_date "
+                    "WHERE pubdate='' AND release_date<>''"
+                )
+            if "release_checked" not in cols:
+                conn.execute("ALTER TABLE movies ADD COLUMN release_checked TEXT NOT NULL DEFAULT ''")
 
     def _connect(self) -> sqlite3.Connection:
         conn = getattr(self._local, "conn", None)
@@ -173,7 +185,7 @@ class Store:
         sql = (
             "INSERT INTO movies(subject_id,title,original_title,year,rating,rating_count,genres,countries,"
             "languages,directors,actors,cover_url,url,duration,summary,source,updated_at,media_type,meta_checked,"
-            "release_date) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
+            "pubdate,release_date,release_checked) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
             "ON CONFLICT(subject_id) DO UPDATE SET "
             "title=excluded.title, original_title=excluded.original_title, year=excluded.year, "
             "rating=excluded.rating, rating_count=excluded.rating_count, genres=excluded.genres, "
@@ -182,8 +194,12 @@ class Store:
             "duration=excluded.duration, summary=excluded.summary, source=excluded.source, "
             "updated_at=excluded.updated_at, media_type=excluded.media_type, "
             "meta_checked=excluded.meta_checked, "
+            "pubdate=CASE WHEN excluded.pubdate<>'' THEN excluded.pubdate ELSE movies.pubdate END, "
             "release_date=CASE WHEN excluded.release_date<>'' THEN excluded.release_date "
-            "ELSE movies.release_date END"
+            "ELSE movies.release_date END, "
+            "release_checked=CASE WHEN excluded.release_checked<>'' THEN excluded.release_checked "
+            "WHEN excluded.pubdate<>'' AND excluded.pubdate<>movies.pubdate THEN '' "
+            "ELSE movies.release_checked END"
         )
         if conn is not None:
             conn.execute(sql, movie.to_params())
@@ -211,6 +227,18 @@ class Store:
         """一次性元数据迁移前清空检查标记，让线上同步重新补齐类型等字段。"""
         with self.transaction() as conn:
             conn.execute("UPDATE movies SET meta_checked=0")
+
+    def set_release_dates(self, items: Iterable[Tuple[str, str, str]]) -> None:
+        """写入校正后的最早上映日期与已核验的 pubdate（可为空串以回退年份）。"""
+        rows = [(release_date, release_checked, now_str(), sid)
+                for sid, release_date, release_checked in items]
+        if not rows:
+            return
+        with self.transaction() as conn:
+            conn.executemany(
+                "UPDATE movies SET release_date=?, release_checked=?, updated_at=? WHERE subject_id=?",
+                rows,
+            )
 
     def get_movie(self, subject_id: str) -> Optional[Movie]:
         row = self._connect().execute("SELECT * FROM movies WHERE subject_id=?", (subject_id,)).fetchone()
