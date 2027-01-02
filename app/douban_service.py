@@ -628,8 +628,9 @@ class DoubanService:
         local_sids = self.store.local_sids()
         manual_sids = {str(v["subject_id"]) for v in self.manual_entries.values()}
         # 手动条目完全离线：补齐旧库中尚未带类型的手工影片（默认电影），不触发网络
-        for sid, entry in self.manual_entries.items():
-            mov = self.store.get_movie(sid)
+        for entry in self.manual_entries.values():
+            sid = str(entry.get("subject_id") or "")
+            mov = self.store.get_movie(sid) if sid else None
             if not mov:
                 continue
             media_type = normalize_media_type(

@@ -165,7 +165,8 @@ def test_metadata_sync_fills_existing_manual_movie_defaults(cfg, store, fake_htt
     """升级前创建的 manual_entries 影片沿用离线逻辑补齐默认类型（电影）。"""
     from app.models import Movie
     cfg.section("douban")["manual_entries"] = {
-        "manual_x": {"subject_id": "manual_x", "title": "手工电影", "release_date": "2020-05-06"}
+        "手工电影.Manual.2020": {"subject_id": "manual_x", "title": "手工电影",
+                                  "release_date": "2020-05-06"}
     }
     store.upsert_movie(Movie(subject_id="manual_x", title="手工电影", source="manual"))
     http = fake_http()
