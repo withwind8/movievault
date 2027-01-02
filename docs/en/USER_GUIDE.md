@@ -6,14 +6,14 @@ This guide describes the current UI, playback, sync operations and HTTP API. For
 
 ## 1. Browsing & Filtering
 
-- **Stats bar**: total titles, locally playable, watched, local unwatched, and average rating.
+- **Stats bar**: total titles, locally playable, watched, wish, local unwatched, and average rating.
 - **Search**: real-time filtering by Chinese/English title keywords.
 - **Filter panel**: click "Filter" in the toolbar; each option shows the number of matching titles.
-  - Single-select: watch status (watched / unwatched), source (local / Douban-only), rating (≥9/8/7/6, <6, unrated), folder (including parent/child relationships).
-  - Multi-select: decade, country/region, language, genre; selections within a dimension are OR-ed, across dimensions AND-ed.
+  - Single-select: watch status (watched / wish / unwatched), source (local / Douban-only), rating (≥9/8/7/6, <6, unrated), folder (including parent/child relationships).
+  - Multi-select: decade, country/region, language, genre, my rating; selections within a dimension are OR-ed, across dimensions AND-ed.
   - "✕ Clear filters" clears filters and search while keeping sort order.
-- **Sorting**: rating, year, title, recently watched, local file time; clicking the same option again reverses direction. "Recently watched" and "Local file time" always place titles with such data first.
-- **Cards**: poster, title, year, Douban rating, watched badge, my star rating and watch date, local badge. Clicking a card opens its Douban page (or the configured external URL for manual entries); clicking "▶ Play" opens the player.
+- **Sorting**: rating, my rating, year, title, recently watched, recently wished, local file time; clicking the same option again reverses direction. "Recently watched", "Recently wished" and "Local file time" always place titles with such data first.
+- **Cards**: poster, title, year, Douban rating, watched badge, my star rating and watch date, wish badge and date, local badge. Clicking a card opens its Douban page (or the configured external URL for manual entries); clicking "▶ Play" opens the player.
 - **Loading**: infinite scroll with a "Load more" fallback; posters load on demand by viewport.
 - **Saved state**: search, filters, sort, player volume and subtitle preference are stored in browser `localStorage`; playback engine preference is not saved.
 - **Data refresh** (without reloading the page):
@@ -44,7 +44,7 @@ Switching engines preserves the resume position. Each playback starts with the n
 
 ## 3. Sync & CLI
 
-A sync runs "local scan → Douban watched/ratings → posters → orphan cleanup → page rebuild" as one flow; only one sync runs at a time.
+A sync runs "local scan → Douban watched/wish/ratings → posters → orphan cleanup → page rebuild" as one flow; only one sync runs at a time.
 
 - **UI button**: "↻ Sync" menu offers "All / Local only / Online only / Posters only", shows a summary on completion and refreshes data in place (no page reload).
 - **CLI** (all accept `--config PATH` or `MOVIEVAULT_CONFIG`):
@@ -53,7 +53,7 @@ A sync runs "local scan → Douban watched/ratings → posters → orphan cleanu
 | --- | --- |
 | `python -m app serve` | Start web server + scheduler (Docker default) |
 | `python -m app sync` | Run one incremental sync |
-| `python -m app sync --force` | Force a full refresh of watched entries and ratings |
+| `python -m app sync --force` | Force a full refresh of watched/wish entries and ratings |
 | `python -m app check` | Report local file additions/removals (no network, no writes) |
 | `python -m app render` | Rebuild the page from existing data (no network) |
 | `python -m app init-config` | Create a sample `config.yaml` |

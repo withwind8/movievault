@@ -25,8 +25,9 @@ from .media import list_subtitles, safe_local_path
 FRONTEND_FIELDS = (
     "subject_id", "title", "original_title", "year", "rating", "rating_count",
     "genres", "countries", "languages", "directors", "actors", "duration",
-    "cover", "query_cn", "query_en", "local", "watched", "my_rating", "my_date",
-    "comment", "folders", "file_mtime", "subtitles", "file_size", "playable",
+    "cover", "query_cn", "query_en", "local", "watched", "wish", "wish_date",
+    "wish_comment", "my_rating", "my_date", "comment", "folders", "file_mtime",
+    "subtitles", "file_size", "playable",
 )
 
 

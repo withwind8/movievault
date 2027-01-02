@@ -1,7 +1,7 @@
 """SQLite 存储层测试。"""
 from __future__ import annotations
 
-from app.models import LocalFile, Movie, WatchedRecord
+from app.models import LocalFile, Movie, WatchedRecord, WishRecord
 
 
 def sample_movie(sid="1", rating=8.0):
@@ -112,3 +112,23 @@ def test_prune_orphan_movies(store):
     assert store.get_movie("34951617") is None
     assert store.get_movie("1407149") is not None
     assert store.get_movie("100") is not None
+
+
+def test_wish_records_and_view(store):
+    store.upsert_movie(sample_movie("10", 7.5))
+    store.upsert_movie(sample_movie("11", 8.2))
+    store.upsert_wish(WishRecord(subject_id="10", title="想看片", wish_date="2024-02-03",
+                                 comment="周末看", tags=["科幻"]))
+    store.upsert_watched(WatchedRecord(subject_id="11", my_rating=5))
+    rows = {r["subject_id"]: r for r in store.build_movies_view()}
+    assert rows["10"]["wish"] is True and rows["10"]["watched"] is False
+    assert rows["10"]["wish_date"] == "2024-02-03" and rows["10"]["wish_comment"] == "周末看"
+    assert rows["10"]["local"] is False
+    assert rows["11"]["wish"] is False
+    assert store.counts()["wish"] == 1
+    # 仅有想看记录的元数据不是孤立数据，不得被清理
+    assert store.prune_orphan_movies() == []
+    assert store.wish_fingerprints()["10"] == ("2024-02-03", "周末看", ("科幻",))
+    store.delete_wishes(["10"])
+    assert store.all_wish_sids() == set()
+    assert "10" not in {r["subject_id"] for r in store.build_movies_view()}

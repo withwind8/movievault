@@ -115,7 +115,7 @@ function __byId(sel){
   if(sel === '#logoutBtn' || sel === '#syncWrap') e.hidden = true;  // 模板中初始带 hidden 属性
   return (__els[sel] = e);
 }
-const __sortBtns = ['rating','mine','year','title','watched','mtime'].map(s => {
+const __sortBtns = ['rating','mine','year','title','watched','wish','mtime'].map(s => {
   const e = new El('button'); e.dataset.sort = s; e.textContent = s; return e;
 });
 globalThis.__sortBtns = __sortBtns;
@@ -267,6 +267,30 @@ assert(__els['#resultInfo'].innerHTML.includes('2'), 'all shown by default');
 state.watch = 'yes'; render();
 assert(state.watch === 'yes' && __els['#resultInfo'].innerHTML.includes('2'), 'single watch selected');
 state.watch = ''; render();
+
+// 想看：观看状态单选新增「想看」，卡片显示想看标记与日期，排序「最近想看」排在想看组前
+assert(fdefs.watch.opts.map(o => String(o.value)).join(',') === 'yes,wish,no', 'watch filter includes wish');
+assert(optionMatch({watched:false, wish:true}, 'watch', 'wish'), 'wish matches unwatched wish item');
+assert(!optionMatch({watched:true, wish:true}, 'watch', 'wish'), 'watched item is not treated as wish-only');
+assert(optionMatch({watched:false, wish:false}, 'watch', 'no'), 'unwatched and not wish matches no');
+assert(!optionMatch({watched:false, wish:true}, 'watch', 'no'), 'wish item is not in unwatched group');
+const wishCard = cardHTML({subject_id:'77', title:'想看卡片', wish:true, wish_date:'2024-03-05', rating:7.2});
+assert(wishCard.includes('♡ 想看') && wishCard.includes('2024-03-05'), 'wish card shows badge and date');
+const watchedWishCard = cardHTML({subject_id:'78', title:'既看又想', watched:true, wish:true, wish_date:'2024-03-05', my_date:'2024-04-01'});
+assert(!watchedWishCard.includes('♡ 想看'), 'watched card takes precedence over wish badge');
+state.watch = 'wish'; render();
+assert(__els['#resultInfo'].innerHTML.includes('0'), 'wish filter applies against fixture list');
+state.watch = ''; render();
+const wishSortSample = [
+  {title:'A', wish:false, rating:8},
+  {title:'B', wish:true, wish_date:'2024-01-01', rating:7},
+  {title:'C', wish:true, wish_date:'2024-03-01', rating:6},
+];
+state.sort = 'wish'; state.sortDir = 'desc';
+assert(sortList(wishSortSample.slice()).map(x=>x.title).join(',') === 'C,B,A', 'wish desc puts latest wish first');
+state.sortDir = 'asc';
+assert(sortList(wishSortSample.slice()).map(x=>x.title).join(',') === 'B,C,A', 'wish asc reverses wish group');
+state.sort = 'rating'; state.sortDir = 'desc';
 state.rating = 'lt6'; render();
 assert(__els['#resultInfo'].innerHTML.includes('0'), 'lt6 filters out both movies');
 state.rating = ''; render();
@@ -300,7 +324,7 @@ assert(__els['#resultInfo'].innerHTML.includes('2'), 'selecting all my ratings e
 state.my_rating = []; render();
 
 // 「我的评价」排序：紧跟在评分之后，5 星优先、无评价置后，正倒序可切换
-assert(__sortBtns.map(b => b.dataset.sort).join(',') === 'rating,mine,year,title,watched,mtime',
+assert(__sortBtns.map(b => b.dataset.sort).join(',') === 'rating,mine,year,title,watched,wish,mtime',
        'my rating sort sits right after douban rating');
 const mineSample = [
   {title:'A', my_rating:null, rating:9},

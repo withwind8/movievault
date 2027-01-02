@@ -4,6 +4,7 @@
 - Movie        豆瓣元数据（评分/类型/国家/海报等），以 subject_id 为主键
 - LocalFile    本地影片文件（同一部电影可能有多个文件/版本）
 - WatchedRecord 豆瓣"已看"记录（我的评分/观看日期/短评）
+- WishRecord    豆瓣"想看"记录（收藏想看的日期/备注/标签）
 
 存储层用三张表分别保存，渲染时按 subject_id 合并，避免数据冗余与串位。
 """
@@ -111,6 +112,36 @@ class LocalFile:
             self.path, self.subject_id, self.folder, self.parsed_cn, self.parsed_en,
             self.parsed_year, self.display_cn, self.size, self.mtime,
         )
+
+
+@dataclass
+class WishRecord:
+    """豆瓣想看记录。"""
+    subject_id: str
+    title: str = ""
+    wish_date: str = ""                 # YYYY-MM-DD
+    comment: str = ""
+    tags: List[str] = field(default_factory=list)
+    updated_at: str = ""
+
+    @classmethod
+    def from_row(cls, row: Any) -> "WishRecord":
+        return cls(
+            subject_id=row["subject_id"], title=row["title"] or "",
+            wish_date=row["wish_date"] or "",
+            comment=row["comment"] or "", tags=_jload(row["tags"]),
+            updated_at=row["updated_at"] or "",
+        )
+
+    def to_params(self) -> tuple:
+        return (
+            self.subject_id, self.title, self.wish_date,
+            self.comment, _jdump(self.tags), self.updated_at,
+        )
+
+    def fingerprint(self) -> tuple:
+        """用于变化检测的指纹：想看时间 + 备注 + 标签。"""
+        return (self.subject_id, self.wish_date, self.comment, tuple(self.tags))
 
 
 @dataclass

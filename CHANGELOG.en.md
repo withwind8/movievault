@@ -6,6 +6,9 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). T
 
 ## [Unreleased]
 
+### Added
+- Sync and display the Douban "want to watch" list (rexxar `status=mark`): incrementally fetch wish dates and notes, and include movies that only exist in the wish list; the "watch status" filter now offers watched / wish / unwatched as a single-select choice, the stats bar shows the wish count, sorting adds "Recently wished", and cards show a wish badge with date.
+
 ## [0.0.2] - 2026-12-31
 
 ### Added

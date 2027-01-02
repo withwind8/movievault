@@ -53,6 +53,7 @@ class SyncEngine:
             "running": self._running,
             "last_sync": state.get("last_sync", ""),
             "watched_count": state.get("watched_count", ""),
+            "wish_count": state.get("wish_count", ""),
             "watched_last_sync": state.get("watched_last_sync", ""),
             "counts": self.store.counts(),
             "last_report": self._last_outcome.report.as_dict() if self._last_outcome else None,
@@ -82,6 +83,12 @@ class SyncEngine:
             parts.append(f"已看修改{report.watched_updated}（{self._brief(report.watched_updated_titles)}）")
         if report.watched_removed:
             parts.append(f"已看移除{report.watched_removed}（{self._brief(report.watched_removed_titles)}）")
+        if report.wish_added:
+            parts.append(f"想看新增{report.wish_added}（{self._brief(report.wish_added_titles)}）")
+        if report.wish_updated:
+            parts.append(f"想看修改{report.wish_updated}（{self._brief(report.wish_updated_titles)}）")
+        if report.wish_removed:
+            parts.append(f"想看移除{report.wish_removed}（{self._brief(report.wish_removed_titles)}）")
         if report.ratings_changed:
             parts.append(f"评分变化{report.ratings_changed}（{self._brief(report.rating_changes)}）")
         if report.posters_resolved:
@@ -182,6 +189,8 @@ class SyncEngine:
             if do_online:
                 self.douban.sync_watched(report, force=force)
                 mark("豆瓣已看")
+                self.douban.sync_wish(report, force=force)
+                mark("豆瓣想看")
                 self.douban.refresh_ratings(report, force=force)
                 mark("豆瓣评分")
 

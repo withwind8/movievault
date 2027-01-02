@@ -14,13 +14,14 @@ MovieVault 是单进程全栈服务：Python 标准库 `ThreadingHTTPServer` 提
 定时调度 / 手动 API / 文件通知 ──> 触发增量同步
 ```
 
-三条数据源按 `subject_id` 合并：
+四个数据源按 `subject_id` 合并：
 
 - `movies`：豆瓣元数据或 `manual_entries` 离线条目
 - `local_files`：本地视频相对路径、解析出的片名/年份、大小与时间
 - `watched`：豆瓣已看记录（我的星级、观看日期、短评、标签）
+- `wishes`：豆瓣想看记录（收藏时间、备注、标签）
 
-视图只输出「有本地文件」或「有已看记录」的影片；既无本地也无已看的孤立元数据在同步时清理，不展示。
+视图只输出「有本地文件」「有已看记录」或「有想看记录」的影片；既无本地也无记录的孤立元数据在同步时清理，不展示。
 
 ## 二、模块职责
 
@@ -28,12 +29,12 @@ MovieVault 是单进程全栈服务：Python 标准库 `ThreadingHTTPServer` 提
 | --- | --- |
 | `app/__main__.py` | CLI 入口与依赖注入（组装 Store / DoubanHTTP / DoubanService / LazyRenderer / SyncEngine / Scheduler / WebServer） |
 | `app/config.py` | 默认配置、YAML 加载、`${VAR}` 插值、`MOVIEVAULT_` 环境变量覆盖与启动校验 |
-| `app/models.py` | `Movie` / `LocalFile` / `WatchedRecord` 数据模型与序列化 |
+| `app/models.py` | `Movie` / `LocalFile` / `WatchedRecord` / `WishRecord` 数据模型与序列化 |
 | `app/db.py` | SQLite 线程局部连接、写事务、增量视图、孤立记录清理 |
 | `app/scanner.py` | 多目录扫描、文件名解析（中英片名/年份/噪声词）、增删 diff |
 | `app/matcher.py` | 严格片名+年份候选校验、打分选片、手动条目与海报 URL 规范化 |
 | `app/http_client.py` | 豆瓣/TMDB HTTP 客户端：UA 轮换、请求节奏、指数退避、熔断冷却、凭据脱敏日志 |
-| `app/douban_service.py` | 已看记录增量同步、本地匹配与纠错、评分刷新、海报地址补齐与并发下载 |
+| `app/douban_service.py` | 已看/想看记录增量同步、本地匹配与纠错、评分刷新、海报地址补齐与并发下载 |
 | `app/sync.py` | 同步编排（加锁互斥、分模式执行、阶段耗时与摘要日志） |
 | `app/renderer.py` | 精简前端数据、海报版本化、原子渲染与 `LazyRenderer` |
 | `app/server.py` | HTTP 路由、鉴权、gzip/ETag/304、分级缓存、媒体 Range 流、字幕、静态资源白名单 |
@@ -46,7 +47,7 @@ MovieVault 是单进程全栈服务：Python 标准库 `ThreadingHTTPServer` 提
 
 ## 三、增量同步
 
-1. **已看记录**：拉第 0 页比对 `(total, 顶部指纹)`；无变化则 0 额外请求。有变化时逐页拉取，遇到整页已知且指纹一致即停；抓取覆盖率不足 90% 时绝不误删记录。
+1. **已看 / 想看记录**：拉第 0 页比对 `(total, 顶部指纹)`；无变化则 0 额外请求。有变化时逐页拉取，遇到整页已知且指纹一致即停；抓取覆盖率不足 90% 时绝不误删记录。已看走 `status=done`，想看走 `status=mark`。
 2. **本地文件**：按相对路径集合 diff；新增文件优先走手动/权威 ID，否则搜索 + 严格校验；已存在文件仅刷新 size/mtime；覆盖配置变更时纠正已有错配。
 3. **评分**：已看电影随记录更新；本地独占电影按 `rating_refresh_days` 全量刷新；手动合成 ID 跳过。
 4. **海报**：本地 `poster_overrides` → 外链 `poster_overrides` → 豆瓣详情 → 可选 TMDB；图片魔数校验后原子落盘并立即回写 `cover_url`。

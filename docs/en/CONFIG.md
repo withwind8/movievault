@@ -36,7 +36,7 @@ Environment variable naming: `MOVIEVAULT_` + uppercase underscore-joined path; k
 | `enabled` | `true` | Disable for local-only scanning with no network access |
 | `user_id` | empty (required if enabled) | Numeric Douban UID |
 | `nickname` | empty | Used in the page subtitle |
-| `status` | `done` | `done` (watched), `wish`, or `doing` |
+| `status` | `done` | Douban status used for watched sync (default `done`); the wish list is always synced with Douban's `mark` status and is unaffected by this option |
 | `page_size` | `50` | Entries per page |
 | `sync_my_rating` | `true` | Sync my star rating, comment and watch date |
 | `id_overrides` | `{}` | `filename keyword: Douban subject_id` (longest key wins) |

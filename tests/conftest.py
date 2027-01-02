@@ -64,8 +64,10 @@ FAKE_POSTER = b"RIFF\x10\x00\x00\x00WEBPVP8 \x04\x00\x00\x00" + b"x" * 1000
 class FakeHTTP:
     """可编排的假 HTTP 客户端：按预设返回值响应，不触网。"""
 
-    def __init__(self, *, interests=None, abstracts=None, searches=None, poster=None, details=None):
+    def __init__(self, *, interests=None, wish_interests=None, abstracts=None, searches=None,
+                 poster=None, details=None):
         self.interests_pages = interests or {}
+        self.wish_pages = wish_interests or {}
         self.abstracts = abstracts or {}
         self.searches = searches or {}
         self.details = details or {}
@@ -73,7 +75,11 @@ class FakeHTTP:
         self.calls = []
 
     def interests(self, user_id, status, start, count):
-        self.calls.append(("interests", start, count))
+        self.calls.append(("interests", status, start, count))
+        if status == "mark":
+            if start in self.wish_pages:
+                return self.wish_pages[start]
+            return self.interests_pages.get(start) if not self.wish_pages else None
         return self.interests_pages.get(start)
 
     def abstract(self, sid):

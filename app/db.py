@@ -15,7 +15,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, Iterable, Iterator, List, Optional, Tuple
 
-from .models import LocalFile, Movie, WatchedRecord
+from .models import LocalFile, Movie, WatchedRecord, WishRecord
 
 SCHEMA = """
 PRAGMA journal_mode=WAL;
@@ -61,6 +61,15 @@ CREATE TABLE IF NOT EXISTS watched (
     title TEXT NOT NULL DEFAULT '',
     my_rating INTEGER,
     my_date TEXT NOT NULL DEFAULT '',
+    comment TEXT NOT NULL DEFAULT '',
+    tags TEXT NOT NULL DEFAULT '[]',
+    updated_at TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS wishes (
+    subject_id TEXT PRIMARY KEY,
+    title TEXT NOT NULL DEFAULT '',
+    wish_date TEXT NOT NULL DEFAULT '',
     comment TEXT NOT NULL DEFAULT '',
     tags TEXT NOT NULL DEFAULT '[]',
     updated_at TEXT NOT NULL DEFAULT ''
@@ -204,7 +213,8 @@ class Store:
             rows = conn.execute(
                 "SELECT subject_id FROM movies WHERE "
                 "subject_id NOT IN (SELECT DISTINCT subject_id FROM local_files WHERE subject_id<>'') "
-                "AND subject_id NOT IN (SELECT subject_id FROM watched)"
+                "AND subject_id NOT IN (SELECT subject_id FROM watched) "
+                "AND subject_id NOT IN (SELECT subject_id FROM wishes)"
             ).fetchall()
             sids = [r["subject_id"] for r in rows]
             if sids:
@@ -301,15 +311,59 @@ class Store:
             conn.executemany("DELETE FROM watched WHERE subject_id=?", [(s,) for s in sids])
         return len(sids)
 
+    # ------------------------------ 想看记录 ------------------------------
+    def upsert_wish(self, rec: WishRecord, *, conn: Optional[sqlite3.Connection] = None) -> None:
+        sql = (
+            "INSERT INTO wishes(subject_id,title,wish_date,comment,tags,updated_at) "
+            "VALUES(?,?,?,?,?,?) ON CONFLICT(subject_id) DO UPDATE SET "
+            "title=excluded.title, wish_date=excluded.wish_date, comment=excluded.comment, "
+            "tags=excluded.tags, updated_at=excluded.updated_at"
+        )
+        if conn is not None:
+            conn.execute(sql, rec.to_params())
+        else:
+            with self.transaction() as c:
+                c.execute(sql, rec.to_params())
+
+    def upsert_wishes(self, recs: Iterable[WishRecord]) -> int:
+        n = 0
+        with self.transaction() as conn:
+            for r in recs:
+                self.upsert_wish(r, conn=conn)
+                n += 1
+        return n
+
+    def all_wishes(self) -> List[WishRecord]:
+        return [WishRecord.from_row(r) for r in self._connect().execute("SELECT * FROM wishes")]
+
+    def all_wish_sids(self) -> set:
+        return {r["subject_id"] for r in self._connect().execute("SELECT subject_id FROM wishes")}
+
+    def wish_fingerprints(self) -> Dict[str, tuple]:
+        """返回 {sid: (wish_date, comment, tags_tuple)}，用于增量检测。"""
+        return {
+            r["subject_id"]: (r["wish_date"] or "", r["comment"] or "", tuple(json.loads(r["tags"] or "[]")))
+            for r in self._connect().execute("SELECT subject_id,wish_date,comment,tags FROM wishes")
+        }
+
+    def delete_wishes(self, sids: Iterable[str]) -> int:
+        sids = list(sids)
+        if not sids:
+            return 0
+        with self.transaction() as conn:
+            conn.executemany("DELETE FROM wishes WHERE subject_id=?", [(s,) for s in sids])
+        return len(sids)
+
     # ------------------------------ 视图数据 ------------------------------
     def build_movies_view(self) -> List[Dict[str, Any]]:
         """合并 movies / local_files / watched 三张表，生成前端电影视图。
 
-        只输出「有本地文件」或「有已看记录」的影片；仅有元数据的孤立行不展示。
+        只输出「有本地文件」「有已看记录」或「有想看记录」的影片；仅有元数据的孤立行不展示。
         """
         conn = self._connect()
         movies = {m.subject_id: m for m in self.all_movies()}
         watched = {w.subject_id: w for w in self.all_watched()}
+        wishes = {w.subject_id: w for w in self.all_wishes()}
         files = self.all_local_files()
 
         # 一个 subject_id 可能对应多个本地文件：合并为一条，files/folders 列表保留全部
@@ -331,16 +385,17 @@ class Store:
         for sid, lfs in local_groups.items():
             m = movies.get(sid)
             w = watched.get(sid)
+            ws = wishes.get(sid)
             first = lfs[0]
             rows[sid] = self._compose(sid, m, w, first, [f.path for f in lfs], folders_of(lfs),
-                                      file_mtime=max((f.mtime for f in lfs), default=0.0))
+                                      file_mtime=max((f.mtime for f in lfs), default=0.0), wish=ws)
 
-        # 2) 仅存在于已看记录、本地没有的影片
-        for sid, w in watched.items():
+        # 2) 仅存在于已看/想看记录、本地没有的影片
+        for sid in list(watched) + [s for s in wishes if s not in watched]:
             if sid in rows:
                 continue
             m = movies.get(sid)
-            rows[sid] = self._compose(sid, m, w, None, [], [])
+            rows[sid] = self._compose(sid, m, watched.get(sid), None, [], [], wish=wishes.get(sid))
 
         # 不再展示「仅有元数据、既无本地也无已看」的孤立记录：
         # 这类记录通常是错配/改覆盖后残留的脏数据，手工补录一律绑定到实际本地文件。
@@ -349,8 +404,9 @@ class Store:
     @staticmethod
     def _compose(sid: str, m: Optional[Movie], w: Optional[WatchedRecord],
                  first_file: Optional[LocalFile], files: List[str],
-                 folders: Optional[List[str]] = None, file_mtime: float = 0.0) -> Dict[str, Any]:
-        """把三源数据合成一条前端电影记录。文件信息优先补齐全名。"""
+                 folders: Optional[List[str]] = None, file_mtime: float = 0.0,
+                 wish: Optional[WishRecord] = None) -> Dict[str, Any]:
+        """把多源数据合成一条前端电影记录。文件信息优先补齐全名。"""
         def val(attr: str, default: Any) -> Any:
             return getattr(m, attr) if m else default
 
@@ -382,6 +438,9 @@ class Store:
             "query_en": (first_file.parsed_en if first_file else ""),
             "local": bool(first_file),
             "watched": bool(w),
+            "wish": bool(wish),
+            "wish_date": wish.wish_date if wish else "",
+            "wish_comment": wish.comment if wish else "",
             "my_rating": w.my_rating if w else None,
             "my_date": w.my_date if w else "",
             "comment": w.comment if w else "",
@@ -401,6 +460,7 @@ class Store:
             "local_files": one("SELECT COUNT(*) FROM local_files"),
             "local_movies": one("SELECT COUNT(DISTINCT subject_id) FROM local_files WHERE subject_id<>''"),
             "watched": one("SELECT COUNT(*) FROM watched"),
+            "wish": one("SELECT COUNT(*) FROM wishes"),
             "both": one("SELECT COUNT(*) FROM watched WHERE subject_id IN (SELECT DISTINCT subject_id FROM local_files)"),
         }
 

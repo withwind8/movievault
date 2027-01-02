@@ -93,6 +93,19 @@ def test_render_marks_playable_subtitles_and_auth_flag(cfg, store, tmp_path, tem
     assert str(tmp_path) not in json.dumps(data, ensure_ascii=False)
 
 
+def test_render_wish_fields_and_sort_button(cfg, store, template):
+    from app.models import WishRecord
+    store.upsert_movie(Movie(subject_id="21", title="想看电影", year=2024, rating=7.8))
+    store.upsert_wish(WishRecord(subject_id="21", title="想看电影", wish_date="2024-03-05"))
+    r = make_renderer(cfg, store, template)
+    data = json.loads(r.data_json())
+    assert data[0]["wish"] is True
+    assert data[0]["wish_date"] == "2024-03-05"
+    html = (Path(__file__).resolve().parent.parent / "app" / "templates" / "index.html").read_text(encoding="utf-8")
+    assert 'data-sort="wish"' in html
+    assert html.index('data-sort="watched"') < html.index('data-sort="wish"') < html.index('data-sort="mtime"')
+
+
 def test_render_non_playable_when_only_watched(cfg, store, template):
     store.upsert_movie(Movie(subject_id="8", title="仅记录影片"))
     store.upsert_watched(WatchedRecord(subject_id="8", title="仅记录影片", my_rating=4))

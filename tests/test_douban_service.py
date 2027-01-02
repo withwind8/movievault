@@ -55,13 +55,13 @@ def test_sync_watched_no_change_zero_extra_requests(cfg, store, fake_http):
     rep = SyncReport()
     svc.sync_watched(rep)
     assert rep.watched_count == 1
-    assert ("interests", 0, 50) in http.calls
+    assert ("interests", "done", 0, 50) in http.calls
     # 第二次：指纹一致，只拉第0页，不再翻页
     http.calls.clear()
     rep2 = SyncReport()
     svc.sync_watched(rep2)
     assert rep2.watched_changed is False
-    assert http.calls == [("interests", 0, 50)]
+    assert http.calls == [("interests", "done", 0, 50)]
 
 
 def test_sync_watched_detects_add_and_rating_change(cfg, store, fake_http):
@@ -162,3 +162,65 @@ def test_sync_watched_respects_sync_my_rating(cfg, store, fake_http):
     rec = store.all_watched()[0]
     assert rec.my_rating is None and rec.comment == "" and rec.my_date == ""
     assert store.get_movie("1").rating == 8.0  # 影片豆瓣评分仍正常同步
+
+
+def wish_item(sid, date="2024-02-03", title=None, comment="", tags=None):
+    it = interest(sid, star=0, comment=comment, date=date, title=title or f"想看{sid}")
+    it["status"] = "mark"
+    it["rating"] = None
+    it["tags"] = tags or []
+    return it
+
+
+def test_parse_wish_and_sync_wish_uses_mark_status(cfg, store, fake_http):
+    from app.douban_service import parse_wish
+    rec = parse_wish(wish_item("11", "2024-02-03", title="想看一"))
+    assert rec.subject_id == "11" and rec.title == "想看一"
+    assert rec.wish_date == "2024-02-03"
+
+    page = {"total": 1, "interests": [wish_item("11", "2024-02-03", title="想看一")]}
+    http = fake_http(wish_interests={0: page})
+    svc = make_service(cfg, store, http)
+    rep = SyncReport()
+    svc.sync_wish(rep)
+    assert rep.wish_count == 1 and rep.wish_added == 1
+    assert ("interests", "mark", 0, 50) in http.calls
+    assert store.all_wishes()[0].subject_id == "11"
+    assert store.get_movie("11").title == "想看一"
+    # 无变化：只拉第 0 页，不再翻页，不算新增
+    http.calls.clear()
+    rep2 = SyncReport()
+    svc.sync_wish(rep2)
+    assert rep2.wish_changed is False
+    assert http.calls == [("interests", "mark", 0, 50)]
+
+
+def test_sync_wish_remove_and_incomplete_guard(cfg, store, fake_http):
+    base = {"total": 3, "interests": [wish_item(str(i)) for i in (1, 2, 3)]}
+    http = fake_http(wish_interests={0: base})
+    svc = make_service(cfg, store, http)
+    svc.sync_wish(SyncReport())
+    assert len(store.all_wishes()) == 3
+
+    # 抓取不完整时不得误删
+    http.wish_pages = {0: {"total": 20, "interests": [wish_item("1")]}}
+    rep = SyncReport()
+    svc.sync_wish(rep)
+    assert len(store.all_wishes()) == 3 and rep.wish_removed == 0
+    assert any("想看记录仅抓取" in e for e in rep.errors)
+
+    # 完整抓取后删除已移除的想看记录
+    http.wish_pages = {0: {"total": 1, "interests": [wish_item("1")]}}
+    rep2 = SyncReport()
+    svc.sync_wish(rep2)
+    assert rep2.wish_removed == 2
+    assert store.all_wish_sids() == {"1"}
+
+
+def test_sync_wish_respects_sync_my_rating(cfg, store, fake_http):
+    cfg.section("douban")["sync_my_rating"] = False
+    http = fake_http(wish_interests={0: {"total": 1, "interests": [wish_item("1", comment="备注", tags=["动画"])]}})
+    svc = make_service(cfg, store, http)
+    svc.sync_wish(SyncReport())
+    rec = store.all_wishes()[0]
+    assert rec.wish_date == "" and rec.comment == "" and rec.tags == []

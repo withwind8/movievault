@@ -36,7 +36,7 @@
 | `enabled` | `true` | 关闭后只做本地扫描，不联网 |
 | `user_id` | 空（启用时必填） | 豆瓣数字 UID |
 | `nickname` | 空 | 仅用于页面标题展示 |
-| `status` | `done` | 观影状态：`done`=已看、`wish`=想看、`doing`=在看 |
+| `status` | `done` | 已看记录同步使用的豆瓣状态（默认 `done`）；想看列表固定按豆瓣 `mark` 状态同步，不受此项影响 |
 | `page_size` | `50` | 每页条目数 |
 | `sync_my_rating` | `true` | 是否读取我的评分/短评/观看日期 |
 | `id_overrides` | `{}` | 权威 ID 覆盖：`文件名关键词: 豆瓣 subject_id`（最长关键词优先） |

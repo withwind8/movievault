@@ -30,7 +30,7 @@ from .matcher import (
     pick_best, poster_download_url,
 )
 from .logutil import log as log_line
-from .models import LocalFile, Movie, WatchedRecord
+from .models import LocalFile, Movie, WatchedRecord, WishRecord
 from .scanner import ParsedName, parse_filename
 
 
@@ -51,6 +51,14 @@ class SyncReport:
     watched_added_titles: List[str] = field(default_factory=list)
     watched_updated_titles: List[str] = field(default_factory=list)
     watched_removed_titles: List[str] = field(default_factory=list)
+    wish_changed: bool = False
+    wish_count: int = 0
+    wish_added: int = 0
+    wish_updated: int = 0
+    wish_removed: int = 0
+    wish_added_titles: List[str] = field(default_factory=list)
+    wish_updated_titles: List[str] = field(default_factory=list)
+    wish_removed_titles: List[str] = field(default_factory=list)
     ratings_refreshed: int = 0
     ratings_changed: int = 0
     rating_changes: List[str] = field(default_factory=list)
@@ -77,6 +85,17 @@ def top_fingerprint(interests: List[Dict[str, Any]]) -> str:
     return hashlib.md5(json.dumps(fp, ensure_ascii=False).encode("utf-8")).hexdigest()
 
 
+def wish_top_fingerprint(interests: List[Dict[str, Any]]) -> str:
+    """想看第 0 页指纹：subject_id + 收藏时间 + 备注，检测增删改。"""
+    fp = [
+        (str((it.get("subject") or {}).get("id") or ""),
+         str(it.get("create_time") or ""),
+         (it.get("comment") or "").strip())
+        for it in interests
+    ]
+    return hashlib.md5(json.dumps(fp, ensure_ascii=False).encode("utf-8")).hexdigest()
+
+
 def parse_interest(it: Dict[str, Any]) -> Optional[WatchedRecord]:
     """把 rexxar interest 条目转成 WatchedRecord。"""
     s = it.get("subject") or {}
@@ -96,6 +115,27 @@ def parse_interest(it: Dict[str, Any]) -> Optional[WatchedRecord]:
         my_date=str(it.get("create_time") or "")[:10],
         comment=(it.get("comment") or "").strip(),
         tags=list(it.get("tags") or []),
+        updated_at=now_str(),
+    )
+
+
+def parse_wish(it: Dict[str, Any], *, sync_my_rating: bool = True) -> Optional[WishRecord]:
+    """把 rexxar interest（status=mark，即豆瓣「想看」）条目转成 WishRecord。"""
+    s = it.get("subject") or {}
+    sid = str(s.get("id") or "")
+    if not sid:
+        return None
+    wish_date = str(it.get("create_time") or "").strip()[:10]
+    comment = (it.get("comment") or "").strip()
+    tags = list(it.get("tags") or [])
+    if not sync_my_rating:
+        wish_date, comment, tags = "", "", []
+    return WishRecord(
+        subject_id=sid,
+        title=s.get("title") or "",
+        wish_date=wish_date,
+        comment=comment,
+        tags=tags,
         updated_at=now_str(),
     )
 
@@ -266,6 +306,100 @@ class DoubanService:
             records[s].title or _title_of(s) for s in updated_sids
         )
         report.watched_removed_titles = sorted(_title_of(s) for s in gone_sids)
+
+    # ---------------------------- 想看记录 --------------------------------
+    def sync_wish(self, report: SyncReport, *, force: bool = False) -> None:
+        """增量同步豆瓣「想看」记录（rexxar status=mark）。"""
+        if not self.enabled:
+            return
+        d0 = self.http.interests(self.user_id, "mark", 0, self.page_size)
+        if d0 is None:
+            report.errors.append("无法获取想看记录第0页（网络/限流）")
+            return
+        total = int(d0.get("total") or 0)
+        fp = wish_top_fingerprint(d0.get("interests") or [])
+        stored_total = int(self.store.get_state("wish_total", "-1"))
+        stored_fp = self.store.get_state("wish_fp", "")
+        if not force and total == stored_total and fp == stored_fp:
+            return  # 零变化，0 额外请求
+        report.wish_changed = True
+
+        old_map = self.store.wish_fingerprints()
+        cached: List[Dict[str, Any]] = []
+        start, guard = 0, total // max(self.page_size, 1) + 3
+        page = d0
+        while page and start < max(total, 1) and guard > 0:
+            interests = page.get("interests") or []
+            if not interests:
+                break
+            cached.extend(interests)
+            all_known = True
+            for it in interests:
+                rec = parse_wish(it, sync_my_rating=self.sync_my_rating)
+                if not rec:
+                    continue
+                if rec.subject_id not in old_map or rec.fingerprint()[1:] != old_map[rec.subject_id]:
+                    all_known = False
+                    break
+            if all_known and start > 0:
+                break
+            start += self.page_size
+            guard -= 1
+            if start >= total:
+                break
+            page = self.http.interests(self.user_id, "mark", start, self.page_size)
+
+        records: Dict[str, WishRecord] = {}
+        movies: Dict[str, Movie] = {}
+        for it in cached:
+            rec = parse_wish(it, sync_my_rating=self.sync_my_rating)
+            if rec:
+                records[rec.subject_id] = rec
+            mov = interest_to_movie(it, sync_my_rating=self.sync_my_rating)
+            if mov:
+                movies[mov.subject_id] = mov
+
+        new_sids = set(records) - set(old_map)
+        gone_sids = set(old_map) - set(records)
+        updated_sids = {
+            sid for sid in set(records) & set(old_map)
+            if records[sid].fingerprint()[1:] != old_map[sid]
+        }
+
+        coverage = (len(records) / total) if total > 0 else 1.0
+        complete = coverage >= 0.9 or not old_map
+        if not complete and gone_sids:
+            report.errors.append(
+                f"想看记录仅抓取 {len(records)}/{total}（{coverage:.0%}），"
+                f"为保护数据本次未删除 {len(gone_sids)} 条缺失记录"
+            )
+            gone_sids = set()
+
+        def _title_of(sid: str) -> str:
+            if sid in records and records[sid].title:
+                return records[sid].title
+            mov = self.store.get_movie(sid)
+            return (mov.title if mov and mov.title else sid)
+
+        self.store.upsert_wishes(records.values())
+        self.store.upsert_movies(movies.values())
+        if gone_sids:
+            self.store.delete_wishes(gone_sids)
+        self.store.set_states({
+            "wish_total": total,
+            "wish_fp": fp,
+            "wish_count": len(records),
+            "wish_last_sync": now_str(),
+        })
+        report.wish_count = len(records)
+        report.wish_added = len(new_sids)
+        report.wish_updated = len(updated_sids)
+        report.wish_removed = len(gone_sids)
+        report.wish_added_titles = sorted(_title_of(s) for s in new_sids)
+        report.wish_updated_titles = sorted(
+            records[s].title or _title_of(s) for s in updated_sids
+        )
+        report.wish_removed_titles = sorted(_title_of(s) for s in gone_sids)
 
     # ---------------------------- 本地影片 --------------------------------
     def _fill_cover_url(self, sid: str, data: Dict[str, Any]) -> None:

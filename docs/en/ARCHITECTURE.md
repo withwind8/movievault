@@ -14,13 +14,14 @@ Douban rexxar API ──────sync────┘         │             
 Scheduler / manual API / file webhook ──> triggers incremental sync
 ```
 
-Three sources merge by `subject_id`:
+Four sources merge by `subject_id`:
 
 - `movies`: Douban metadata or offline `manual_entries`
 - `local_files`: relative video paths, parsed titles/years, size and mtime
 - `watched`: Douban watched entries (my rating, watch date, comment, tags)
+- `wishes`: Douban wish-list entries (wish time, note, tags)
 
-The view outputs only titles with a local file or a watched record. Orphan metadata with neither is pruned during sync and never displayed.
+The view outputs only titles with a local file, a watched record or a wish record. Orphan metadata with none of them is pruned during sync and never displayed.
 
 ## 2. Module Responsibilities
 
@@ -28,12 +29,12 @@ The view outputs only titles with a local file or a watched record. Orphan metad
 | --- | --- |
 | `app/__main__.py` | CLI entry and dependency injection (Store / DoubanHTTP / DoubanService / LazyRenderer / SyncEngine / Scheduler / WebServer) |
 | `app/config.py` | Defaults, YAML loading, `${VAR}` interpolation, `MOVIEVAULT_` env overrides and startup validation |
-| `app/models.py` | `Movie` / `LocalFile` / `WatchedRecord` models and serialization |
+| `app/models.py` | `Movie` / `LocalFile` / `WatchedRecord` / `WishRecord` models and serialization |
 | `app/db.py` | Thread-local SQLite connections, write transactions, merged view, orphan pruning |
 | `app/scanner.py` | Multi-directory scan, filename parsing (CN/EN title, year, noise words), add/remove diff |
 | `app/matcher.py` | Strict title+year candidate validation, scoring, manual entries and poster URL normalization |
 | `app/http_client.py` | Douban/TMDB HTTP client: UA rotation, pacing, exponential backoff, circuit cooldown, credential-redacted logs |
-| `app/douban_service.py` | Incremental watched sync, local matching and correction, rating refresh, poster URL resolution and concurrent download |
+| `app/douban_service.py` | Incremental watched/wish sync, local matching and correction, rating refresh, poster URL resolution and concurrent download |
 | `app/sync.py` | Sync orchestration (mutex lock, mode dispatch, stage timings and summary logs) |
 | `app/renderer.py` | Slim frontend payload, versioned posters, atomic rendering and `LazyRenderer` |
 | `app/server.py` | HTTP routing, auth, gzip/ETag/304, tiered caching, media Range streaming, subtitles, static whitelist |
@@ -46,13 +47,13 @@ The view outputs only titles with a local file or a watched record. Orphan metad
 
 ## 3. Incremental Sync
 
-1. **Watched entries**: fetch page 0 and compare `(total, top fingerprint)`; no change means zero extra requests. Otherwise fetch pages until a page is entirely known with matching fingerprints; never delete records if fetch coverage is below 90%.
+1. **Watched / wish entries**: fetch page 0 and compare `(total, top fingerprint)`; no change means zero extra requests. Otherwise fetch pages until a page is entirely known with matching fingerprints; never delete records if fetch coverage is below 90%. Watched uses `status=done`; wish uses `status=mark`.
 2. **Local files**: diff relative path sets; new files try manual/authoritative IDs first, else search + strict validation; existing files refresh size/mtime only; override changes correct existing mismatches.
 3. **Ratings**: watched titles update with their records; local-only titles refresh every `rating_refresh_days`; synthetic manual IDs are skipped.
 4. **Posters**: local `poster_overrides` → external `poster_overrides` → Douban details → optional TMDB; magic-byte validation, atomic write, immediate `cover_url` write-back.
 5. **Cleanup & rebuild**: prune orphan metadata and posters, rebuild `index.html`.
 
-Modes: `all` (default), `local`, `online`, `posters`; `force=true` refreshes watched entries and ratings completely.
+Modes: `all` (default), `local`, `online`, `posters`; `force=true` refreshes watched/wish entries and ratings completely.
 
 ## 4. Transfer & Caching
 
