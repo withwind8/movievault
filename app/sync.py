@@ -20,12 +20,14 @@ from .logutil import log as log_line
 from .renderer import Renderer
 from .scanner import diff_files, scan_paths
 
-# 一次性迁移标记：早期版本只保存到天的记录时间；升级后首次线上同步强制重拉
+# 一次性迁移标记：早期版本只保存到天的记录时间；升级后首次线上同步强制全量重拉
 # 已看与想看记录，回填精确到秒的时间戳（旧日期格式仍可正常参与排序）。
-TIME_PRECISION_VERSION = "1"
+# v2：修复 v1 因旧指纹提前停止仅重拉前两页、未完整回填的问题。
+TIME_PRECISION_VERSION = "2"
 # 元数据补齐的迁移版本：版本变化时强制重拉一次已看/想看，并重查本地独占影片详情
 # v2：补充上映日期（release_date）解析
-META_VERSION = "2"
+# v3：完整重拉已看/想看以覆盖全部影片类型与上映日期，并跳过豆瓣 400 永久失败条目
+META_VERSION = "3"
 
 
 @dataclass
@@ -236,9 +238,14 @@ class SyncEngine:
             states = {"last_sync": now_str()}
             if local_count is not None:
                 states["local_files"] = local_count
-            if do_online and not any(
-                "无法获取已看记录" in e or "无法获取想看记录" in e for e in report.errors
-            ):
+            # 已看/想看未完整抓取时不能把迁移标记为完成，否则下次同步不会再补拉
+            pull_incomplete = any(
+                marker in err
+                for err in report.errors
+                for marker in ("无法获取已看记录", "已看记录仅抓取",
+                               "无法获取想看记录", "想看记录仅抓取")
+            )
+            if do_online and not pull_incomplete:
                 if time_migrate:
                     states["time_precision_version"] = TIME_PRECISION_VERSION
                 if meta_migrate:

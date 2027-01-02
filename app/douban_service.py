@@ -220,7 +220,11 @@ class DoubanService:
 
     # ---------------------------- 已看记录 --------------------------------
     def sync_watched(self, report: SyncReport, *, force: bool = False) -> None:
-        """增量同步已看记录。"""
+        """增量同步已看记录。
+
+        force=True 时强制全量分页重拉（不按旧指纹提前停止），用于时间精度/
+        上映日期迁移和手动强制刷新，确保旧记录也能回填最新字段。
+        """
         if not self.enabled:
             return
         d0 = self.http.interests(self.user_id, self.status, 0, self.page_size)
@@ -253,7 +257,7 @@ class DoubanService:
                 if rec.subject_id not in old_map or rec.fingerprint()[1:] != old_map[rec.subject_id]:
                     all_known = False
                     break
-            if all_known and start > 0:
+            if all_known and start > 0 and not force:
                 break
             start += self.page_size
             guard -= 1
@@ -285,11 +289,12 @@ class DoubanService:
         # 此时绝不能把"没抓到"误判为"用户删除了"，否则会清空大量已看记录。
         # 只有实际抓到的记录数达到 total 的 90% 以上，才允许执行删除。
         coverage = (len(records) / total) if total > 0 else 1.0
-        complete = coverage >= 0.9 or not old_map
-        if not complete and gone_sids:
+        complete = coverage >= 0.9
+        if not complete:
+            extra = (f"为保护数据本次未删除 {len(gone_sids)} 条缺失记录"
+                     if gone_sids else "本次不更新同步状态")
             report.errors.append(
-                f"已看记录仅抓取 {len(records)}/{total}（{coverage:.0%}），"
-                f"为保护数据本次未删除 {len(gone_sids)} 条缺失记录"
+                f"已看记录仅抓取 {len(records)}/{total}（{coverage:.0%}），{extra}"
             )
             gone_sids = set()
 
@@ -303,12 +308,14 @@ class DoubanService:
         self.store.upsert_movies(movies.values())
         if gone_sids:
             self.store.delete_watched(gone_sids)
-        self.store.set_states({
-            "watched_total": total,
-            "watched_fp": fp,
-            "watched_count": len(records),
-            "watched_last_sync": now_str(),
-        })
+        if complete:
+            # 抓取不完整时不落库完成状态，避免下次同步误判「无变化」而不再重试
+            self.store.set_states({
+                "watched_total": total,
+                "watched_fp": fp,
+                "watched_count": len(records),
+                "watched_last_sync": now_str(),
+            })
         report.watched_count = len(records)
         report.watched_added = len(new_sids)
         report.watched_updated = len(updated_sids)
@@ -321,7 +328,7 @@ class DoubanService:
 
     # ---------------------------- 想看记录 --------------------------------
     def sync_wish(self, report: SyncReport, *, force: bool = False) -> None:
-        """增量同步豆瓣「想看」记录（rexxar status=mark）。"""
+        """增量同步豆瓣「想看」记录（rexxar status=mark）；force=True 全量分页重拉。"""
         if not self.enabled:
             return
         d0 = self.http.interests(self.user_id, "mark", 0, self.page_size)
@@ -353,7 +360,7 @@ class DoubanService:
                 if rec.subject_id not in old_map or rec.fingerprint()[1:] != old_map[rec.subject_id]:
                     all_known = False
                     break
-            if all_known and start > 0:
+            if all_known and start > 0 and not force:
                 break
             start += self.page_size
             guard -= 1
@@ -379,11 +386,12 @@ class DoubanService:
         }
 
         coverage = (len(records) / total) if total > 0 else 1.0
-        complete = coverage >= 0.9 or not old_map
-        if not complete and gone_sids:
+        complete = coverage >= 0.9
+        if not complete:
+            extra = (f"为保护数据本次未删除 {len(gone_sids)} 条缺失记录"
+                     if gone_sids else "本次不更新同步状态")
             report.errors.append(
-                f"想看记录仅抓取 {len(records)}/{total}（{coverage:.0%}），"
-                f"为保护数据本次未删除 {len(gone_sids)} 条缺失记录"
+                f"想看记录仅抓取 {len(records)}/{total}（{coverage:.0%}），{extra}"
             )
             gone_sids = set()
 
@@ -397,12 +405,13 @@ class DoubanService:
         self.store.upsert_movies(movies.values())
         if gone_sids:
             self.store.delete_wishes(gone_sids)
-        self.store.set_states({
-            "wish_total": total,
-            "wish_fp": fp,
-            "wish_count": len(records),
-            "wish_last_sync": now_str(),
-        })
+        if complete:
+            self.store.set_states({
+                "wish_total": total,
+                "wish_fp": fp,
+                "wish_count": len(records),
+                "wish_last_sync": now_str(),
+            })
         report.wish_count = len(records)
         report.wish_added = len(new_sids)
         report.wish_updated = len(updated_sids)
@@ -626,6 +635,15 @@ class DoubanService:
         for mov in todo[:max(0, max_items)]:
             detail = self.http.movie_detail(mov.subject_id)
             if not detail:
+                status = getattr(self.http, "last_status", None)
+                if status in (400, 404, 410):
+                    # 豆瓣明确判定条目不存在/不可访问：标记已检查，避免每次同步
+                    # 卡在同一条目上反复请求；类型/上映日期留空，回退年份排序。
+                    mov.meta_checked = True
+                    mov.updated_at = now_str()
+                    self.store.upsert_movie(mov)
+                    consecutive_failures = 0
+                    continue
                 consecutive_failures += 1
                 if consecutive_failures >= 5:
                     report.errors.append("元数据补齐连续失败，已暂停本次补齐")

@@ -45,9 +45,32 @@ def test_precise_time_migration_refreshes_interests_once(cfg, store, fake_http):
     outcome = engine.run(mode="online")
     assert outcome.ok
     assert store.all_watched()[0].my_date == "2024-01-03 09:08:07"
-    assert store.get_state("time_precision_version") == "1"
+    assert store.get_state("time_precision_version") == "2"
+    assert store.get_state("meta_version") == "3"
     assert ("interests", "done", 0, 50) in http.calls
     assert ("interests", "mark", 0, 50) in http.calls
+
+
+def test_partial_watch_pull_does_not_mark_migration_done(cfg, store, fake_http):
+    """抓取不完整时不得写入迁移版本，下一次同步必须继续补拉。"""
+    from app.models import WatchedRecord
+    cfg.section("douban")["enabled"] = True
+    item = {
+        "subject": {"id": "1", "title": "片1", "year": "2000", "rating": {"value": 8.0, "count": 10},
+                    "pic": {"normal": "https://img/x.jpg"}},
+        "rating": {"star_count": 4}, "comment": "", "create_time": "2024-01-03 09:08:07", "tags": [],
+    }
+    store.upsert_movie(Movie(subject_id="1", title="片1"))
+    store.upsert_watched(WatchedRecord(subject_id="1", my_date="2024-01-03"))
+    http = fake_http(interests={0: {"total": 20, "interests": [item]}},
+                     wish_interests={0: {"total": 0, "interests": []}})
+    engine = SyncEngine(cfg, store, http, DoubanService(cfg, store, http), DummyRenderer())
+    outcome = engine.run(mode="online")
+    assert outcome.ok
+    assert any("已看记录仅抓取" in e for e in outcome.report.errors)
+    assert store.get_state("time_precision_version", "") == ""
+    assert store.get_state("meta_version", "") == ""
+    assert store.get_state("watched_total", "") == ""
 
 
 def test_sync_metadata_stage_fills_media_type_for_existing_movie(cfg, store, fake_http):
@@ -67,7 +90,7 @@ def test_sync_metadata_stage_fills_media_type_for_existing_movie(cfg, store, fak
     mov = store.get_movie("55")
     assert mov.media_type == "tv" and mov.meta_checked is True
     assert mov.release_date == "2019-11-30"
-    assert store.get_state("meta_version") == "2"
+    assert store.get_state("meta_version") == "3"
 
 
 def test_sync_logs_no_change(cfg, store, fake_http):

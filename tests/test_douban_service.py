@@ -132,6 +132,53 @@ def test_interest_to_movie_media_type_and_metadata_sync(cfg, store, fake_http):
     assert store.get_movie("33").meta_checked is False
 
 
+def test_metadata_sync_skips_permanent_400_and_continues(cfg, store, fake_http):
+    """豆瓣明确返回 400 的失效条目不应阻断后续影片的元数据补齐。"""
+    from app.models import Movie
+    bad = ("1294209", "1294833", "1294990", "1295038", "1295586")
+    for sid in bad:
+        store.upsert_movie(Movie(subject_id=sid, title="失效" + sid, meta_checked=False))
+    store.upsert_movie(Movie(subject_id="1296000", title="有效", meta_checked=False))
+    http = fake_http(details={"1296000": {"id": "1296000", "subtype": "movie", "is_tv": False,
+                                          "pubdate": "2001-02-03(中国大陆)"}})
+    orig = http.movie_detail
+
+    def detail(sid):
+        http.calls.append(("detail", sid))
+        if sid != "1296000":
+            http.last_status = 400
+            return None
+        http.last_status = 200
+        return orig(sid)
+
+    http.movie_detail = detail
+    svc = make_service(cfg, store, http)
+    rep = SyncReport()
+    svc.sync_metadata(rep)
+    assert rep.metadata_refreshed == 1
+    assert not any("连续失败" in e for e in rep.errors)
+    for sid in bad:
+        assert store.get_movie(sid).meta_checked is True
+    mov = store.get_movie("1296000")
+    assert mov.media_type == "movie" and mov.release_date == "2001-02-03"
+
+
+def test_metadata_sync_pauses_after_consecutive_transient_failures(cfg, store, fake_http):
+    """网络/限流类连续失败仍应暂停本次补齐，且不标记已检查，留待下次重试。"""
+    from app.models import Movie
+    for i in range(6):
+        store.upsert_movie(Movie(subject_id=str(100 + i), title=f"片{i}", meta_checked=False))
+    http = fake_http(details={})
+    http.last_status = None
+    svc = make_service(cfg, store, http)
+    rep = SyncReport()
+    svc.sync_metadata(rep)
+    assert rep.metadata_refreshed == 0
+    assert any("连续失败" in e for e in rep.errors)
+    assert ("detail", "100") in http.calls and ("detail", "105") not in http.calls
+    assert store.get_movie("100").meta_checked is False
+
+
 def test_manual_entry_media_type_defaults_movie(tmp_path, cfg, store, fake_http):
     from app.models import LocalFile
     svc = make_service(cfg, store, fake_http())
@@ -191,10 +238,48 @@ def test_sync_watched_incomplete_fetch_never_deletes(cfg, store, fake_http):
     http.interests_pages = {0: {"total": 20, "interests": [interest("1"), interest("2")]}}
     rep = SyncReport()
     svc.sync_watched(rep)
-    # 关键：旧记录一条都不能被删
+    # 关键：旧记录一条都不能被删，完成状态也不能被不完整结果覆盖
     assert len(store.all_watched()) == 5
     assert rep.watched_removed == 0
     assert any("仅抓取" in e for e in rep.errors)
+    assert store.get_state("watched_total") == "5"
+    assert store.get_state("watched_count") == "5"
+
+
+def test_sync_watched_force_repulls_all_pages(cfg, store, fake_http):
+    """强制同步（迁移/手动）必须完整翻页，不能因旧指纹匹配提前停止。"""
+    cfg.section("douban")["page_size"] = 2
+    p0 = {"total": 4, "interests": [interest("1", date="2024-01-04"), interest("2", date="2024-01-03")]}
+    p1 = {"total": 4, "interests": [interest("3", date="2024-01-02"), interest("4", date="2024-01-01")]}
+    http = fake_http(interests={0: p0, 2: p1})
+    svc = make_service(cfg, store, http)
+    svc.sync_watched(SyncReport())
+    assert len(store.all_watched()) == 4
+    from app.models import WatchedRecord
+    # 模拟旧库只保存到天
+    for rec in store.all_watched():
+        store.upsert_watched(WatchedRecord(subject_id=rec.subject_id, title=rec.title,
+                                           my_rating=rec.my_rating, my_date=rec.my_date[:10],
+                                           comment=rec.comment, tags=rec.tags))
+    http.calls.clear()
+    svc.sync_watched(SyncReport(), force=True)
+    assert [c for c in http.calls if c[0] == "interests"] == [
+        ("interests", "done", 0, 2), ("interests", "done", 2, 2)]
+    assert all(len(r.my_date) == 19 for r in store.all_watched())
+
+
+def test_sync_wish_force_repulls_all_pages(cfg, store, fake_http):
+    cfg.section("douban")["page_size"] = 2
+    p0 = {"total": 4, "interests": [wish_item("1", "2024-01-04"), wish_item("2", "2024-01-03")]}
+    p1 = {"total": 4, "interests": [wish_item("3", "2024-01-02"), wish_item("4", "2024-01-01")]}
+    http = fake_http(wish_interests={0: p0, 2: p1})
+    svc = make_service(cfg, store, http)
+    svc.sync_wish(SyncReport())
+    assert len(store.all_wishes()) == 4
+    http.calls.clear()
+    svc.sync_wish(SyncReport(), force=True)
+    assert [c for c in http.calls if c[0] == "interests"] == [
+        ("interests", "mark", 0, 2), ("interests", "mark", 2, 2)]
 
 
 def test_sync_watched_respects_sync_my_rating(cfg, store, fake_http):
@@ -252,6 +337,8 @@ def test_sync_wish_remove_and_incomplete_guard(cfg, store, fake_http):
     svc.sync_wish(rep)
     assert len(store.all_wishes()) == 3 and rep.wish_removed == 0
     assert any("想看记录仅抓取" in e for e in rep.errors)
+    assert store.get_state("wish_total") == "3"
+    assert store.get_state("wish_count") == "3"
 
     # 完整抓取后删除已移除的想看记录
     http.wish_pages = {0: {"total": 1, "interests": [wish_item("1")]}}
