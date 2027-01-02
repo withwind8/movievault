@@ -106,6 +106,18 @@ def test_render_wish_fields_and_sort_button(cfg, store, template):
     assert html.index('data-sort="watched"') < html.index('data-sort="wish"') < html.index('data-sort="mtime"')
 
 
+def test_render_media_type_field_and_filter(cfg, store, template):
+    store.upsert_movie(Movie(subject_id="31", title="某剧", media_type="tv"))
+    store.upsert_movie(Movie(subject_id="32", title="某电影", media_type="movie"))
+    store.upsert_local_file(LocalFile(path="a.mp4", subject_id="31"))
+    store.upsert_local_file(LocalFile(path="b.mp4", subject_id="32"))
+    r = make_renderer(cfg, store, template)
+    rows = {m["subject_id"]: m for m in json.loads(r.data_json())}
+    assert rows["31"]["media_type"] == "tv" and rows["32"]["media_type"] == "movie"
+    html = (Path(__file__).resolve().parent.parent / "app" / "templates" / "index.html").read_text(encoding="utf-8")
+    assert 'key:\'type\'' in html and "media_type==='tv'" in html
+
+
 def test_render_non_playable_when_only_watched(cfg, store, template):
     store.upsert_movie(Movie(subject_id="8", title="仅记录影片"))
     store.upsert_watched(WatchedRecord(subject_id="8", title="仅记录影片", my_rating=4))

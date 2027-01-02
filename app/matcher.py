@@ -70,6 +70,21 @@ def infer_languages(countries: List[str], filename: str = "", limit: int = 3) ->
     return langs[:limit] or ["其他"]
 
 
+def normalize_media_type(subtype: Any = None, is_tv: Any = None) -> str:
+    """统一电影/剧集类型为 ``movie`` / ``tv``；无法判断返回空串。"""
+    if isinstance(subtype, str):
+        value = subtype.strip().lower()
+        if value in ("tv", "show", "series", "tv_series"):
+            return "tv"
+        if value in ("movie", "film"):
+            return "movie"
+    if is_tv is True:
+        return "tv"
+    if is_tv is False:
+        return "movie"
+    return ""
+
+
 def _year_of(cand: Dict[str, Any]) -> Optional[int]:
     try:
         return int(str(cand.get("year") or "")[:4]) or None
@@ -280,5 +295,7 @@ def parse_abstract(subject_id: str, sub: Dict[str, Any], *, filename: str = "",
         "url": f"https://movie.douban.com/subject/{subject_id}/",
         "duration": sub.get("duration") or "",
         "summary": short.get("content", "") if isinstance(short, dict) else "",
+        "media_type": normalize_media_type(sub.get("subtype"), sub.get("is_tv")),
+        "meta_checked": False,
         "source": source,
     }

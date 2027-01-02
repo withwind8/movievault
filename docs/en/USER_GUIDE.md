@@ -9,11 +9,11 @@ This guide describes the current UI, playback, sync operations and HTTP API. For
 - **Stats bar**: total titles, locally playable, watched, wish, local unwatched, and average rating.
 - **Search**: real-time filtering by Chinese/English title keywords.
 - **Filter panel**: click "Filter" in the toolbar; each option shows the number of matching titles.
-  - Single-select: watch status (watched / wish / unwatched), source (local / Douban-only), rating (≥9/8/7/6, <6, unrated), folder (including parent/child relationships).
+  - Single-select: watch status (watched / wish / unwatched), type (all types / movie / TV series), source (local / Douban-only), rating (≥9/8/7/6, <6, unrated), folder (including parent/child relationships).
   - Multi-select: decade, country/region, language, genre, my rating; selections within a dimension are OR-ed, across dimensions AND-ed.
   - "✕ Clear filters" clears filters and search while keeping sort order.
 - **Sorting**: rating, my rating, year, title, recently watched, recently wished, local file time; clicking the same option again reverses direction. "Recently watched" and "Recently wished" sort by second-precision record timestamps (dates in the UI are still displayed at day precision), and like "Local file time" always place titles with such data first.
-- **Cards**: poster, title, year, Douban rating, watched badge, my star rating and watch date, wish badge and date, local badge. Clicking a card opens its Douban page (or the configured external URL for manual entries); clicking "▶ Play" opens the player.
+- **Cards**: poster, title, year, Douban rating, TV-series badge, watched badge, my star rating and watch date, wish badge and date, local badge. Clicking a card opens its Douban page (or the configured external URL for manual entries); clicking "▶ Play" opens the player.
 - **Loading**: infinite scroll with a "Load more" fallback; posters load on demand by viewport.
 - **Saved state**: search, filters, sort, player volume and subtitle preference are stored in browser `localStorage`; playback engine preference is not saved.
 - **Data refresh** (without reloading the page):

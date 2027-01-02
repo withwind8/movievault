@@ -5,7 +5,8 @@ import pytest
 
 from app.matcher import (
     infer_languages, is_plausible_candidate, manual_entry_for_path, norm_regions,
-    override_sid, parse_abstract, pick_best, poster_download_url, score_candidate,
+    normalize_media_type, override_sid, parse_abstract, pick_best, poster_download_url,
+    score_candidate,
 )
 from app.scanner import ParsedName
 
@@ -89,6 +90,18 @@ def test_manual_entry_for_path_longest_key():
     }
     assert manual_entry_for_path("大同.Datong.2015.1080p.mp4", entries)["subject_id"] == "manual_datong_2015"
     assert manual_entry_for_path("其他.mp4", entries) is None
+
+
+def test_normalize_media_type_and_abstract_subtype():
+    assert normalize_media_type("Movie", False) == "movie"
+    assert normalize_media_type("TV", None) == "tv"
+    assert normalize_media_type(None, True) == "tv"
+    assert normalize_media_type(None, False) == "movie"
+    assert normalize_media_type("", None) == ""
+    m = parse_abstract("1", {"title": "某剧", "release_year": "2024", "subtype": "TV", "is_tv": True})
+    assert m["media_type"] == "tv" and m["meta_checked"] is False
+    m2 = parse_abstract("2", {"title": "某电影", "release_year": "2024", "subtype": "Movie", "is_tv": False})
+    assert m2["media_type"] == "movie"
 
 
 def test_poster_download_url_keeps_external_links():

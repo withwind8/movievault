@@ -10,6 +10,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). T
 - "Recently watched" and "Recently wished" now sort by second-precision record timestamps (deterministic order even for multiple records on the same day); dates in the UI are still displayed at day precision. The first online sync after upgrading automatically re-fetches watched and wish records once to fill in precise timestamps.
 
 ### Added
+- Distinguish movies from TV series: record and show the media type (movie / TV series), display a "TV Series" badge on cards and in the player, and add a single-select "All types" filter (movie / TV series). Existing local data is backfilled automatically during the first online sync after upgrading.
 - Sync and display the Douban "want to watch" list (rexxar `status=mark`): incrementally fetch wish dates and notes, and include movies that only exist in the wish list; the "watch status" filter now offers watched / wish / unwatched as a single-select choice, the stats bar shows the wish count, sorting adds "Recently wished", and cards show a wish badge with date.
 
 ## [0.0.2] - 2026-12-31

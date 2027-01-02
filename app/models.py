@@ -50,6 +50,8 @@ class Movie:
     url: str = ""
     duration: str = ""
     summary: str = ""
+    media_type: str = ""            # movie | tv | ""
+    meta_checked: bool = False      # 是否已从豆瓣详情/记录补齐类型等元数据
     source: str = "douban"          # douban | local | manual
     updated_at: str = ""
 
@@ -71,6 +73,8 @@ class Movie:
             url=row["url"] or "",
             duration=row["duration"] or "",
             summary=row["summary"] or "",
+            media_type=row["media_type"] or "",
+            meta_checked=bool(row["meta_checked"]),
             source=row["source"] or "douban",
             updated_at=row["updated_at"] or "",
         )
@@ -82,6 +86,7 @@ class Movie:
             self.rating, self.rating_count, _jdump(self.genres), _jdump(self.countries),
             _jdump(self.languages), _jdump(self.directors), _jdump(self.actors),
             self.cover_url, self.url, self.duration, self.summary, self.source, self.updated_at,
+            self.media_type, int(bool(self.meta_checked)),
         )
 
 

@@ -23,6 +23,8 @@ from .scanner import diff_files, scan_paths
 # 一次性迁移标记：早期版本只保存到天的记录时间；升级后首次线上同步强制重拉
 # 已看与想看记录，回填精确到秒的时间戳（旧日期格式仍可正常参与排序）。
 TIME_PRECISION_VERSION = "1"
+# 类型等元数据补齐的迁移版本：版本变化时强制重拉一次已看/想看，并重查本地独占影片详情
+META_VERSION = "1"
 
 
 @dataclass
@@ -95,6 +97,8 @@ class SyncEngine:
             parts.append(f"想看移除{report.wish_removed}（{self._brief(report.wish_removed_titles)}）")
         if report.ratings_changed:
             parts.append(f"评分变化{report.ratings_changed}（{self._brief(report.rating_changes)}）")
+        if report.metadata_refreshed:
+            parts.append(f"元数据补齐{report.metadata_refreshed}")
         if report.posters_resolved:
             parts.append(f"海报地址补齐{report.posters_resolved}")
         if report.posters_downloaded:
@@ -191,15 +195,25 @@ class SyncEngine:
 
             # 2) 豆瓣已看 + 想看 + 评分（增量）
             time_migrate = False
+            meta_migrate = False
             if do_online:
                 time_migrate = self.store.get_state("time_precision_version", "") != TIME_PRECISION_VERSION
-                force_online = force or time_migrate
+                meta_migrate = self.store.get_state("meta_version", "") != META_VERSION
+                if meta_migrate:
+                    self.store.reset_meta_checked()
+                force_online = force or time_migrate or meta_migrate
                 self.douban.sync_watched(report, force=force_online)
                 mark("豆瓣已看")
                 self.douban.sync_wish(report, force=force_online)
                 mark("豆瓣想看")
+                self.douban.sync_metadata(report)
+                mark("元数据补齐")
                 self.douban.refresh_ratings(report, force=force)
                 mark("豆瓣评分")
+            elif do_local:
+                # 「仅同步本地」也顺手补齐旧库中缺少类型/上映日期的影片
+                self.douban.sync_metadata(report)
+                mark("元数据补齐")
 
             # 3) 海报（只补缺失）；local 模式也补本地影片的海报，避免新片无图
             self.douban.sync_posters(report, local_only=(mode == "local"))
@@ -221,10 +235,13 @@ class SyncEngine:
             states = {"last_sync": now_str()}
             if local_count is not None:
                 states["local_files"] = local_count
-            if time_migrate and not any(
+            if do_online and not any(
                 "无法获取已看记录" in e or "无法获取想看记录" in e for e in report.errors
             ):
-                states["time_precision_version"] = TIME_PRECISION_VERSION
+                if time_migrate:
+                    states["time_precision_version"] = TIME_PRECISION_VERSION
+                if meta_migrate:
+                    states["meta_version"] = META_VERSION
             self.store.set_states(states)
             report.finished_at = now_str()
             outcome = SyncOutcome(ok=True, report=report)

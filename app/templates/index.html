@@ -239,6 +239,7 @@
     backdrop-filter:blur(6px);white-space:nowrap;box-shadow:0 2px 6px rgba(0,0,0,.25);
   }
   .badge.local{background:rgba(74,159,224,.94);color:#031a2e}
+  .badge.tv{background:rgba(224,139,58,.92);color:#2a1500}
   .info{padding:10px 11px 11px;flex:1;display:flex;flex-direction:column}
   .title{font-size:14px;font-weight:650;line-height:1.35;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;min-height:38px}
   .orig{font-size:11px;color:var(--muted);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -575,12 +576,14 @@ const PREF_KEY = 'movievault_player_pref_v1';
 const esc = s => String(s==null?'':s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 // 记录时间精确到秒用于排序；界面统一只展示到天
 const dayOf = s => String(s||'').slice(0,10);
-const FILTER_KEYS = ['watch','local','rating','my_rating','decade','country','lang','genre','folder'];
+const FILTER_KEYS = ['watch','type','local','rating','my_rating','decade','country','lang','genre','folder'];
 const SORTS = ['rating','mine','year','title','watched','wish','mtime'];
 
 const FILTERS = [
   { id:'fWatch', key:'watch', label:'全部观看状态', single:true,
     values:[['yes','✓ 已看'],['wish','♡ 想看'],['no','未看']] },
+  { id:'fType', key:'type', label:'全部类型', single:true,
+    values:[['movie','电影'],['tv','剧集']] },
   { id:'fLocal', key:'local', label:'全部片源', single:true,
     values:[['yes','本地可看'],['no','仅豆瓣记录']] },
   { id:'fRating', key:'rating', label:'全部评分', single:true,
@@ -590,13 +593,13 @@ const FILTERS = [
   { id:'fDecade', key:'decade', label:'全部年代', dynamic:'decade' },
   { id:'fCountry', key:'country', label:'全部国家/地区', dynamic:'countries' },
   { id:'fLang', key:'lang', label:'全部语言', dynamic:'languages' },
-  { id:'fGenre', key:'genre', label:'全部类型', dynamic:'genres' },
+  { id:'fGenre', key:'genre', label:'全部题材', dynamic:'genres' },
   { id:'fFolder', key:'folder', label:'全部文件夹', dynamic:'folders' },
 ];
 
 const SAVED_STATE = loadState();
 let state = Object.assign(
-  { q:'', watch:'', local:'', rating:'', my_rating:'', decade:'', country:'', lang:'', genre:'', folder:'',
+  { q:'', watch:'', type:'', local:'', rating:'', my_rating:'', decade:'', country:'', lang:'', genre:'', folder:'',
     sort:'rating', sortDir:'desc', shown:60 },
   SAVED_STATE
 );
@@ -643,6 +646,7 @@ function optionMatch(m, key, value){
       if(value==='yes') return !!m.watched;
       if(value==='wish') return !m.watched && !!m.wish;
       return !m.watched && !m.wish;
+    case 'type': return (m.media_type||'') === value;
     case 'local': return value==='yes' ? !!m.local : !m.local;
     case 'rating':
       if(value==='0') return m.rating==null;
@@ -929,7 +933,7 @@ function cardHTML(m){
   const title=esc(m.title||m.original_title||m.query_cn||'未命名');
   const poster=cover?`<img data-src="${cover}" decoding="async" alt="${title}">`:'';
   const ph='<div class="ph">暂无海报</div>';
-  const badges=m.local?'<span class="badge local">本地</span>':'';
+  const badges=(m.media_type==='tv'?'<span class="badge tv">剧集</span>':'')+(m.local?'<span class="badge local">本地</span>':'');
   const genres=(m.genres||[]).slice(0,3).map(g=>`<span class="tag">${esc(g)}</span>`).join('');
   const country=(m.countries||[])[0]||'';
   const lang=(m.languages||[])[0]||'';
@@ -1036,6 +1040,7 @@ function movieMetaHTML(m){
   const parts = [];
   if(m.rating!=null) parts.push(`<span class="pm-score" style="color:${scoreColor(m.rating)}">★ ${m.rating.toFixed(1)}</span>`);
   if(m.year) parts.push(String(m.year));
+  if(m.media_type==='tv') parts.push('剧集');
   if((m.countries||[]).length) parts.push(esc(m.countries.slice(0,2).join(' / ')));
   if((m.directors||[]).length) parts.push(esc(m.directors.slice(0,2).join(' / ')) + ' 导演');
   if((m.actors||[]).length) parts.push('主演 ' + esc(m.actors.slice(0,3).join(' / ')));

@@ -354,6 +354,21 @@ state.sortDir = 'asc';
 assert(sortList(mineSample.slice()).map(x => x.title).join(',') === 'D,A,C,B', 'mine asc reverses groups');
 state.sort = 'rating'; state.sortDir = 'desc';
 
+// 电影/剧集单选筛选与卡片剧集标识
+const typeDef = fdefs.type;
+assert(typeDef && !typeDef.multi, 'type filter is single-select');
+assert(typeDef.opts.map(o => String(o.value)).join(',') === 'movie,tv', 'type filter offers movie and tv');
+assert(optionMatch({media_type:'tv'}, 'type', 'tv') && !optionMatch({media_type:'movie'}, 'type', 'tv'), 'type tv only matches tv');
+assert(optionMatch({media_type:'movie'}, 'type', 'movie') && !optionMatch({}, 'type', 'movie'), 'unknown type is not movie');
+assert(state.type === '' && !filterActive(typeDef), 'type defaults to all');
+const tvCard = cardHTML({subject_id:'81', title:'某剧', media_type:'tv', rating:8.8});
+assert(tvCard.includes('剧集') && tvCard.includes('badge tv'), 'tv card shows series badge');
+const movieCard = cardHTML({subject_id:'82', title:'某电影', media_type:'movie', rating:8.8});
+assert(!movieCard.includes('badge tv'), 'movie card has no series badge');
+state.type = 'tv'; render();
+assert(__els['#resultInfo'].innerHTML.includes('0'), 'type filter applies against fixture list');
+state.type = ''; render();
+
 // 滚动收起工具栏：卡片流未越过视口上沿时不收起，越过上沿后恢复原有收起/展开
 const scrollGrid = __els['#grid'];
 const origScrollRect = scrollGrid.getBoundingClientRect;

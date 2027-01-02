@@ -114,6 +114,31 @@ def test_prune_orphan_movies(store):
     assert store.get_movie("100") is not None
 
 
+def test_movie_media_type_persists_and_migrates_old_db(tmp_path):
+    import sqlite3
+    from app.db import Store
+    old = tmp_path / "old.db"
+    conn = sqlite3.connect(old)
+    conn.execute(
+        "CREATE TABLE movies (subject_id TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '', "
+        "original_title TEXT NOT NULL DEFAULT '', year INTEGER, rating REAL, rating_count INTEGER, "
+        "genres TEXT NOT NULL DEFAULT '[]', countries TEXT NOT NULL DEFAULT '[]', "
+        "languages TEXT NOT NULL DEFAULT '[]', directors TEXT NOT NULL DEFAULT '[]', "
+        "actors TEXT NOT NULL DEFAULT '[]', cover_url TEXT NOT NULL DEFAULT '', "
+        "url TEXT NOT NULL DEFAULT '', duration TEXT NOT NULL DEFAULT '', "
+        "summary TEXT NOT NULL DEFAULT '', source TEXT NOT NULL DEFAULT 'douban', "
+        "updated_at TEXT NOT NULL DEFAULT '')"
+    )
+    conn.execute("INSERT INTO movies(subject_id,title) VALUES('1','旧片')")
+    conn.commit(); conn.close()
+    s = Store(old)
+    old_movie = s.get_movie("1")
+    assert old_movie.media_type == "" and old_movie.meta_checked is False
+    s.upsert_movie(Movie(subject_id="2", title="新剧", media_type="tv", meta_checked=True))
+    assert s.get_movie("2").media_type == "tv" and s.get_movie("2").meta_checked is True
+    s.close()
+
+
 def test_wish_records_and_view(store):
     store.upsert_movie(sample_movie("10", 7.5))
     store.upsert_movie(sample_movie("11", 8.2))

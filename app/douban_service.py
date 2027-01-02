@@ -26,8 +26,8 @@ from .db import Store, now_str
 from .http_client import DoubanHTTP, is_image_bytes
 from .matcher import (
     _cover_url_of, infer_languages, manual_entry_for_path, norm_regions,
-    normalize_poster_url, override_sid, parse_abstract, photo_page_image_url,
-    pick_best, poster_download_url,
+    normalize_media_type, normalize_poster_url, override_sid, parse_abstract,
+    photo_page_image_url, pick_best, poster_download_url,
 )
 from .logutil import log as log_line
 from .models import LocalFile, Movie, WatchedRecord, WishRecord
@@ -62,6 +62,7 @@ class SyncReport:
     ratings_refreshed: int = 0
     ratings_changed: int = 0
     rating_changes: List[str] = field(default_factory=list)
+    metadata_refreshed: int = 0
     posters_downloaded: int = 0
     posters_resolved: int = 0
     poster_errors: List[str] = field(default_factory=list)
@@ -179,6 +180,8 @@ def interest_to_movie(it: Dict[str, Any], *, sync_my_rating: bool = True) -> Opt
         actors=[x.get("name") for x in (s.get("actors") or []) if isinstance(x, dict) and x.get("name")][:5],
         cover_url=pic,
         url=s.get("url") or f"https://movie.douban.com/subject/{sid}/",
+        media_type=normalize_media_type(s.get("subtype"), s.get("is_tv")),
+        meta_checked=True,
         source="douban", updated_at=now_str(),
     )
 
@@ -410,14 +413,19 @@ class DoubanService:
         report.wish_removed_titles = sorted(_title_of(s) for s in gone_sids)
 
     # ---------------------------- 本地影片 --------------------------------
-    def _fill_cover_url(self, sid: str, data: Dict[str, Any]) -> None:
-        """subject_abstract 不再返回 cover，匹配成功后立即用 rexxar 详情补海报地址。"""
-        if normalize_poster_url(data.get("cover_url")):
-            return
+    def _apply_detail(self, sid: str, data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """用 rexxar 详情补海报地址与影片元数据（类型/上映日期等）。"""
         detail = self.http.movie_detail(sid)
-        url = _cover_url_of(detail) if detail else ""
+        if not detail:
+            return None
+        url = _cover_url_of(detail)
         if url:
             data["cover_url"] = url
+        media_type = normalize_media_type(detail.get("subtype"), detail.get("is_tv"))
+        if media_type:
+            data["media_type"] = media_type
+        data["meta_checked"] = True
+        return detail
 
     def _manual_movie(self, sid: str, entry: Dict[str, Any], *, filename: str = "",
                       display: str = "") -> Dict[str, Any]:
@@ -452,6 +460,11 @@ class DoubanService:
             "url": str(entry.get("url") or ""),
             "duration": str(entry.get("duration") or ""),
             "summary": str(entry.get("summary") or ""),
+            "media_type": normalize_media_type(
+                entry.get("media_type") or entry.get("subtype") or entry.get("type"),
+                entry.get("is_tv"),
+            ) or "movie",
+            "meta_checked": True,
             "source": "manual",
             "updated_at": now_str(),
         }
@@ -484,7 +497,7 @@ class DoubanService:
             if sub:
                 data = parse_abstract(sid, sub, filename=fname, title_hint=parsed.display_cn, source="manual")
                 data["title"] = data["title"] or lf.display_cn
-                self._fill_cover_url(sid, data)
+                self._apply_detail(sid, data)
                 self.store.upsert_movie(Movie(**data))
                 report.local_matched.append(lf.path)
             else:
@@ -509,7 +522,7 @@ class DoubanService:
         if sub:
             data = parse_abstract(cand_id, sub, filename=fname, title_hint=parsed.display_cn)
             data["title"] = data["title"] or lf.display_cn
-            self._fill_cover_url(cand_id, data)
+            self._apply_detail(cand_id, data)
             self.store.upsert_movie(Movie(**data))
             lf.subject_id = cand_id
             report.local_matched.append(lf.path)
@@ -583,6 +596,41 @@ class DoubanService:
             self.store.set_state("rating_last_time", now_str())
         report.ratings_refreshed = len(todo)
         report.ratings_changed = changed
+
+    # ---------------------------- 元数据补齐 ------------------------------
+    def sync_metadata(self, report: SyncReport, *, max_items: int = 300) -> None:
+        """为缺少类型/上映日期的影片按需抓取 rexxar 详情补齐（限量，失败留待下次重试）。"""
+        if not self.enabled:
+            return
+        local_sids = self.store.local_sids()
+        manual_sids = {str(v["subject_id"]) for v in self.manual_entries.values()}
+        todo = [
+            m for m in self.store.all_movies()
+            if not m.meta_checked and m.subject_id.isdigit() and m.subject_id not in manual_sids
+        ]
+        if not todo:
+            return
+        # 本地可播放影片优先，其余按 ID 稳定顺序
+        todo.sort(key=lambda m: (m.subject_id not in local_sids, m.subject_id))
+        done = 0
+        consecutive_failures = 0
+        for mov in todo[:max(0, max_items)]:
+            detail = self.http.movie_detail(mov.subject_id)
+            if not detail:
+                consecutive_failures += 1
+                if consecutive_failures >= 5:
+                    report.errors.append("元数据补齐连续失败，已暂停本次补齐")
+                    break
+                continue
+            consecutive_failures = 0
+            media_type = normalize_media_type(detail.get("subtype"), detail.get("is_tv"))
+            if media_type:
+                mov.media_type = media_type
+            mov.meta_checked = True
+            mov.updated_at = now_str()
+            self.store.upsert_movie(mov)
+            done += 1
+        report.metadata_refreshed = done
 
     # ---------------------------- 海报 ------------------------------------
     def _write_poster(self, sid: str, data: bytes) -> None:

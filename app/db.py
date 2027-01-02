@@ -38,7 +38,9 @@ CREATE TABLE IF NOT EXISTS movies (
     duration TEXT NOT NULL DEFAULT '',
     summary TEXT NOT NULL DEFAULT '',
     source TEXT NOT NULL DEFAULT 'douban',
-    updated_at TEXT NOT NULL DEFAULT ''
+    updated_at TEXT NOT NULL DEFAULT '',
+    media_type TEXT NOT NULL DEFAULT '',
+    meta_checked INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_movies_rating ON movies(rating);
 CREATE INDEX IF NOT EXISTS idx_movies_year ON movies(year);
@@ -104,6 +106,16 @@ class Store:
         self._write_lock = threading.RLock()
         with self._connect() as conn:
             conn.executescript(SCHEMA)
+        self._migrate()
+
+    def _migrate(self) -> None:
+        """兼容旧库：按需补充新增列（幂等）。"""
+        with self.transaction() as conn:
+            cols = {r[1] for r in conn.execute("PRAGMA table_info(movies)")}
+            if "media_type" not in cols:
+                conn.execute("ALTER TABLE movies ADD COLUMN media_type TEXT NOT NULL DEFAULT ''")
+            if "meta_checked" not in cols:
+                conn.execute("ALTER TABLE movies ADD COLUMN meta_checked INTEGER NOT NULL DEFAULT 0")
 
     def _connect(self) -> sqlite3.Connection:
         conn = getattr(self._local, "conn", None)
@@ -157,15 +169,16 @@ class Store:
     def upsert_movie(self, movie: Movie, *, conn: Optional[sqlite3.Connection] = None) -> None:
         sql = (
             "INSERT INTO movies(subject_id,title,original_title,year,rating,rating_count,genres,countries,"
-            "languages,directors,actors,cover_url,url,duration,summary,source,updated_at) "
-            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
+            "languages,directors,actors,cover_url,url,duration,summary,source,updated_at,media_type,meta_checked) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
             "ON CONFLICT(subject_id) DO UPDATE SET "
             "title=excluded.title, original_title=excluded.original_title, year=excluded.year, "
             "rating=excluded.rating, rating_count=excluded.rating_count, genres=excluded.genres, "
             "countries=excluded.countries, languages=excluded.languages, directors=excluded.directors, "
             "actors=excluded.actors, cover_url=excluded.cover_url, url=excluded.url, "
             "duration=excluded.duration, summary=excluded.summary, source=excluded.source, "
-            "updated_at=excluded.updated_at"
+            "updated_at=excluded.updated_at, media_type=excluded.media_type, "
+            "meta_checked=excluded.meta_checked"
         )
         if conn is not None:
             conn.execute(sql, movie.to_params())
@@ -188,6 +201,11 @@ class Store:
                 "UPDATE movies SET cover_url=?, updated_at=? WHERE subject_id=?",
                 (cover_url, now_str(), subject_id),
             )
+
+    def reset_meta_checked(self) -> None:
+        """一次性元数据迁移前清空检查标记，让线上同步重新补齐类型等字段。"""
+        with self.transaction() as conn:
+            conn.execute("UPDATE movies SET meta_checked=0")
 
     def get_movie(self, subject_id: str) -> Optional[Movie]:
         row = self._connect().execute("SELECT * FROM movies WHERE subject_id=?", (subject_id,)).fetchone()
@@ -444,6 +462,7 @@ class Store:
             "my_rating": w.my_rating if w else None,
             "my_date": w.my_date if w else "",
             "comment": w.comment if w else "",
+            "media_type": val("media_type", ""),
             "files": files,
             "folder": folder_list[0] if folder_list else "",
             "folders": folder_list,

@@ -102,6 +102,41 @@ def test_sync_watched_removes_deleted(cfg, store, fake_http):
     assert store.all_watched_sids() == {"1"}
 
 
+def test_interest_to_movie_media_type_and_metadata_sync(cfg, store, fake_http):
+    from app.douban_service import interest_to_movie
+    tv = interest("31", title="某剧")
+    tv["subject"]["subtype"] = "tv"
+    mov = interest_to_movie(tv)
+    assert mov.media_type == "tv" and mov.meta_checked is True
+    # 旧库缺少类型/详情的影片：按需抓详情补齐类型并标记已检查
+    store.upsert_movie(__import__("app").models.Movie(subject_id="32", title="旧电影", meta_checked=False))
+    http = fake_http(details={"32": {"id": "32", "subtype": "movie", "is_tv": False}})
+    svc = make_service(cfg, store, http)
+    rep = SyncReport()
+    svc.sync_metadata(rep)
+    assert rep.metadata_refreshed == 1
+    m = store.get_movie("32")
+    assert m.media_type == "movie" and m.meta_checked is True
+    # 再次同步不重复请求
+    http.calls.clear()
+    svc.sync_metadata(rep)
+    assert ("detail", "32") not in http.calls
+    # 详情失败时不标记 checked，留待下次重试
+    store.upsert_movie(__import__("app").models.Movie(subject_id="33", title="失败", meta_checked=False))
+    rep2 = SyncReport()
+    svc.sync_metadata(rep2)
+    assert store.get_movie("33").meta_checked is False
+
+
+def test_manual_entry_media_type_defaults_movie(tmp_path, cfg, store, fake_http):
+    from app.models import LocalFile
+    svc = make_service(cfg, store, fake_http())
+    data = svc._manual_movie("manual_x", {"subject_id": "manual_x", "title": "手工电影"})
+    assert data["media_type"] == "movie" and data["meta_checked"] is True
+    data2 = svc._manual_movie("manual_y", {"subject_id": "manual_y", "title": "手工剧", "media_type": "tv"})
+    assert data2["media_type"] == "tv"
+
+
 def test_match_local_with_override(cfg, store, fake_http):
     cfg.section("douban")["enabled"] = True
     cfg.section("douban")["id_overrides"] = {"切肤之爱": "1302047"}

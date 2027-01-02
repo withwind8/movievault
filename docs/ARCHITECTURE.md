@@ -16,7 +16,7 @@ MovieVault 是单进程全栈服务：Python 标准库 `ThreadingHTTPServer` 提
 
 四个数据源按 `subject_id` 合并：
 
-- `movies`：豆瓣元数据或 `manual_entries` 离线条目
+- `movies`：豆瓣元数据或 `manual_entries` 离线条目（含类型：电影 / 剧集）
 - `local_files`：本地视频相对路径、解析出的片名/年份、大小与时间
 - `watched`：豆瓣已看记录（我的星级、观看日期、短评、标签）
 - `wishes`：豆瓣想看记录（收藏时间、备注、标签）
@@ -50,8 +50,9 @@ MovieVault 是单进程全栈服务：Python 标准库 `ThreadingHTTPServer` 提
 1. **已看 / 想看记录**：拉第 0 页比对 `(total, 顶部指纹)`；无变化则 0 额外请求。有变化时逐页拉取，遇到整页已知且指纹一致即停；抓取覆盖率不足 90% 时绝不误删记录。已看走 `status=done`，想看走 `status=mark`。
 2. **本地文件**：按相对路径集合 diff；新增文件优先走手动/权威 ID，否则搜索 + 严格校验；已存在文件仅刷新 size/mtime；覆盖配置变更时纠正已有错配。
 3. **评分**：已看电影随记录更新；本地独占电影按 `rating_refresh_days` 全量刷新；手动合成 ID 跳过。
-4. **海报**：本地 `poster_overrides` → 外链 `poster_overrides` → 豆瓣详情 → 可选 TMDB；图片魔数校验后原子落盘并立即回写 `cover_url`。
-5. **清理与重建**：删除孤立元数据及其海报，重建 `index.html`。
+4. **元数据补齐**：对尚未检查过类型等元数据的旧影片抓取豆瓣详情补齐（单次上限、连续失败即暂停）。
+5. **海报**：本地 `poster_overrides` → 外链 `poster_overrides` → 豆瓣详情 → 可选 TMDB；图片魔数校验后原子落盘并立即回写 `cover_url`。
+6. **清理与重建**：删除孤立元数据及其海报，重建 `index.html`。
 
 同步模式：`all`（默认）、`local`、`online`、`posters`；`force=true` 强制刷新已看与评分。
 

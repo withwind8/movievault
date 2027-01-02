@@ -50,6 +50,24 @@ def test_precise_time_migration_refreshes_interests_once(cfg, store, fake_http):
     assert ("interests", "mark", 0, 50) in http.calls
 
 
+def test_sync_metadata_stage_fills_media_type_for_existing_movie(cfg, store, fake_http):
+    """升级后线上同步自动按需抓详情，补齐旧影片的媒体类型。"""
+    from app.models import LocalFile
+    cfg.section("douban")["enabled"] = True
+    store.upsert_movie(Movie(subject_id="55", title="旧剧"))
+    store.upsert_local_file(LocalFile(path="old_tv.mkv", subject_id="55"))
+    http = fake_http(interests={0: {"total": 0, "interests": []}},
+                     wish_interests={0: {"total": 0, "interests": []}},
+                     details={"55": {"id": "55", "subtype": "tv", "is_tv": True}})
+    engine = SyncEngine(cfg, store, http, DoubanService(cfg, store, http), DummyRenderer())
+    outcome = engine.run(mode="online")
+    assert outcome.ok
+    assert outcome.report.metadata_refreshed == 1
+    mov = store.get_movie("55")
+    assert mov.media_type == "tv" and mov.meta_checked is True
+    assert store.get_state("meta_version") == "1"
+
+
 def test_sync_logs_no_change(cfg, store, fake_http):
     logs = []
     engine, renderer = _engine(cfg, store, fake_http, logs)
